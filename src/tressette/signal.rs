@@ -130,6 +130,21 @@ impl Signals {
         self.0[signal]
     }
 
+    /// Returns the allowed signals, in the order of [`Signal::ALL`].
+    ///
+    /// ```
+    /// use shuftlib::tressette::signal::{Signal, Signals};
+    ///
+    /// let signals = Signals::only([Signal::Busso, Signal::Volo]);
+    /// assert!(signals.iter().eq([Signal::Volo, Signal::Busso]));
+    /// ```
+    pub fn iter(&self) -> impl Iterator<Item = Signal> + use<> {
+        let signals = *self;
+        Signal::ALL
+            .into_iter()
+            .filter(move |&signal| signals.allows(signal))
+    }
+
     /// Returns whether no signal is allowed: the game is played without them.
     pub fn is_muto(self) -> bool {
         self == Self::default()
@@ -346,7 +361,7 @@ mod tests {
     use crate::cards::italian::test_utils::per_suit_strategy;
     use crate::tressette::{Seat, test_utils::hand_strategy};
     use anyhow::ensure;
-    use proptest::{prelude::*, sample::Index};
+    use proptest::{collection::vec, prelude::*, sample::Index};
 
     /// Returns the cards of `hand` in `lead`'s suit, other than `lead`.
     fn same_suit(hand: &[TressetteCard], lead: TressetteCard) -> Vec<TressetteCard> {
@@ -390,6 +405,20 @@ mod tests {
     }
 
     proptest! {
+        /// The allowed signals come out once each, in the order of
+        /// [`Signal::ALL`], however they were listed.
+        #[test]
+        fn allowed_signals_come_out_once_each_in_order(
+            listed in vec(signal_strategy(), 0..10),
+        ) {
+            let expected: Vec<_> = Signal::ALL
+                .into_iter()
+                .filter(|signal| listed.contains(signal))
+                .collect();
+            let allowed: Vec<_> = Signals::only(listed).iter().collect();
+            prop_assert_eq!(allowed, expected);
+        }
+
         /// Volo is true exactly when the leader holds no other card of the
         /// suit led.
         #[test]
