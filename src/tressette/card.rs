@@ -203,9 +203,9 @@ impl TressetteCard {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 /// Test utilities for the Tressette card module.
-pub mod test_utils {
+pub(crate) mod test_utils {
     use std::ops::RangeInclusive;
 
     use super::TressetteCard;

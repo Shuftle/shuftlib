@@ -250,9 +250,9 @@ impl From<Opening<'_>> for Play {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 /// Test utilities for the trick module.
-pub mod test_utils {
+pub(crate) mod test_utils {
     use super::{Play, TressetteCard, Trick};
     use crate::tressette::{deck, table::test_utils::seat_strategy};
     use proptest::{prelude::*, sample};

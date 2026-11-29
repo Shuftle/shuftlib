@@ -789,28 +789,25 @@ impl Game for Tressette {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 /// Test utilities for the Tressette module.
-pub mod test_utils {
+pub(crate) mod test_utils {
     use super::{
-        Config, HAND_SIZE, Seat, TressetteCard,
-        card::test_utils::cards_of_size,
-        declaration::{DeclarableRank, test_utils::rules_strategy},
+        Config, HAND_SIZE, TressetteCard, declaration::test_utils::declaration_rules_strategy,
     };
-    use crate::cards::italian::Suit;
     use proptest::prelude::*;
 
-    /// The most actions a hand can take: every card played, and every seat
-    /// making every declaration it can, a napoli per suit and an accuso per
-    /// rank.
-    pub const MAX_HAND_ACTIONS: usize =
-        Seat::ALL.len() * (HAND_SIZE + Suit::ALL.len() + DeclarableRank::ALL.len());
+    pub use super::{
+        card::test_utils::{cards_of_size, cards_strategy, tressette_card_strategy},
+        table::test_utils::seat_strategy,
+        trick::test_utils::trick_strategy,
+    };
 
     /// Generates any game configuration.
     pub fn config_strategy() -> impl Strategy<Value = Config> {
         (
-            rules_strategy(),
-            super::signal::test_utils::rules_strategy(),
+            declaration_rules_strategy(),
+            super::signal::test_utils::signal_rules_strategy(),
         )
             .prop_map(|(declarations, signals)| Config {
                 declarations,
@@ -841,9 +838,15 @@ mod tests {
                 test_utils::{declared_by_seat_strategy, made},
             },
             table::test_utils::seat_strategy,
-            test_utils::{MAX_HAND_ACTIONS, config_strategy},
+            test_utils::config_strategy,
         },
     };
+
+    /// The most actions a hand can take: every card played, and every seat
+    /// making every declaration it can, a napoli per suit and an accuso per
+    /// rank.
+    const MAX_HAND_ACTIONS: usize =
+        Seat::ALL.len() * (HAND_SIZE + Suit::ALL.len() + declaration::DeclarableRank::ALL.len());
 
     fn suit(suit: Suit) -> [TressetteCard; HAND_SIZE] {
         ItalianRank::ALL.map(|rank| TressetteCard::new(rank, suit))

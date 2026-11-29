@@ -464,15 +464,15 @@ mod tests {
 }
 
 /// Test utilities for the deck module.
-#[cfg(test)]
-pub mod test_utils {
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod test_utils {
     use std::ops::Range;
 
     use super::*;
     use crate::cards::italian::{ItalianCard, ItalianRank, Suit};
     use proptest::prelude::*;
 
-    /// Generates a Deck<ItalianCard> with unique cards, of size in the given range.
+    /// Generates a `Deck<ItalianCard>` with unique cards, of size in the given range.
     pub fn deck_strategy(size: Range<usize>) -> impl Strategy<Value = Deck<ItalianCard>> {
         // All possible unique cards
         let all_cards: Vec<ItalianCard> = ItalianRank::ALL

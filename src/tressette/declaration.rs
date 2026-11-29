@@ -356,10 +356,10 @@ pub struct Declarations {
     pub visibility: Visibility,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 /// Test utilities for the declaration module.
-pub mod test_utils {
-    use super::{DeclarableRank, Declaration, Declarations, Declared, Visibility, Window};
+pub(crate) mod test_utils {
+    use super::{DeclarableRank, Declaration, Declarations, Visibility, Window};
     use crate::tressette::PerSeat;
     use proptest::{prelude::*, sample};
 
@@ -369,8 +369,9 @@ pub mod test_utils {
     }
 
     /// Returns `declaration` as made, whether or not it could be.
-    pub(crate) fn made(declaration: Declaration) -> Declared {
-        Declared(declaration)
+    #[cfg(test)]
+    pub(crate) fn made(declaration: Declaration) -> super::Declared {
+        super::Declared(declaration)
     }
 
     /// Generates any declaration, whether or not it could be made.
@@ -404,7 +405,7 @@ pub mod test_utils {
     }
 
     /// Generates any declaration rules.
-    pub fn rules_strategy() -> impl Strategy<Value = Declarations> {
+    pub fn declaration_rules_strategy() -> impl Strategy<Value = Declarations> {
         let window = sample::select(vec![Window::FirstTrick, Window::FirstThreeTricks]);
         let visibility = sample::select(vec![Visibility::Anonymous, Visibility::Exact]);
         (window, visibility).prop_map(|(window, visibility)| Declarations { window, visibility })
@@ -415,7 +416,8 @@ pub mod test_utils {
 mod tests {
     use super::{
         test_utils::{
-            declarable_rank_strategy, declaration_strategy, declarations_strategy, rules_strategy,
+            declarable_rank_strategy, declaration_rules_strategy, declaration_strategy,
+            declarations_strategy,
         },
         *,
     };
@@ -759,7 +761,7 @@ mod tests {
         /// trick 1 for the first trick, tricks 1 to 3 for the first three.
         #[test]
         fn a_declaration_is_proposed_exactly_inside_the_window(
-            rules in rules_strategy(),
+            rules in declaration_rules_strategy(),
             trick in 0..=HAND_SIZE,
             declaration in declaration_strategy(),
         ) {

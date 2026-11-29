@@ -329,9 +329,9 @@ pub(super) fn allowed(context: &Context, hand: &[TressetteCard], trick: &Trick) 
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 /// Test utilities for the signal module.
-pub mod test_utils {
+pub(crate) mod test_utils {
     use super::{Signal, Signals};
     use proptest::{prelude::*, sample};
 
@@ -346,7 +346,7 @@ pub mod test_utils {
     }
 
     /// Generates any signal rules, from none allowed to all of them.
-    pub fn rules_strategy() -> impl Strategy<Value = Signals> {
+    pub fn signal_rules_strategy() -> impl Strategy<Value = Signals> {
         signals_strategy().prop_map(Signals::only)
     }
 }
