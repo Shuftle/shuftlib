@@ -793,12 +793,20 @@ impl Game for Tressette {
 /// Test utilities for the Tressette module.
 pub(crate) mod test_utils {
     use super::{
-        Action, Config, Deal, HAND_SIZE, Tressette, TressetteCard, deck,
-        declaration::test_utils::{declaration_rules_strategy, declaration_strategy},
+        Action, Config, Deal, HAND_SIZE, SCORE_TO_WIN, Seat, Tressette, TressetteCard, deck,
+        declaration::{
+            DeclarableRank,
+            test_utils::{declaration_rules_strategy, declaration_strategy},
+        },
         signal::test_utils::signal_strategy,
     };
-    use crate::{cards::deck::Deck, engine::StepOf};
-    use proptest::prelude::*;
+    use crate::{
+        cards::{deck::Deck, italian::Suit},
+        engine::{Observation, Session, Status, StepOf},
+    };
+    use proptest::{
+        collection::vec, option, prelude::*, sample::Index, test_runner::TestCaseError,
+    };
 
     pub use super::{
         card::test_utils::{cards_of_size, cards_strategy, tressette_card_strategy},
@@ -856,12 +864,93 @@ pub(crate) mod test_utils {
             seat_strategy().prop_map(|seat| StepOf::<Tressette>::Forfeit { seat }),
         ]
     }
+
+    /// The most actions a hand can take: every card played, and every seat
+    /// making every declaration it can, a napoli per suit and an accuso per
+    /// rank.
+    pub(crate) const MAX_HAND_ACTIONS: usize =
+        Seat::ALL.len() * (HAND_SIZE + Suit::ALL.len() + DeclarableRank::ALL.len());
+
+    /// The points a hand gives for tricks: the deck's thirds always make ten,
+    /// and the last trick makes one more.
+    const HAND_TRICK_POINTS: u8 = 11;
+
+    /// The most hands a game lasts unless the teams tie. The leader holds at
+    /// least half of the trick points given so far, and past this many hands
+    /// that is more than [`SCORE_TO_WIN`].
+    const HANDS_TO_DECIDE: u8 = (2 * SCORE_TO_WIN - 1).div_ceil(HAND_TRICK_POINTS);
+
+    /// Generates a game after random legal play: in progress at any point,
+    /// won, or forfeited.
+    pub fn played_session_strategy() -> impl Strategy<Value = Session<Tressette>> {
+        let hands = usize::from(HANDS_TO_DECIDE);
+        (
+            config_strategy(),
+            seat_strategy(),
+            vec(shuffled_deck_strategy(), hands),
+            vec(any::<Index>(), 0..=hands * MAX_HAND_ACTIONS),
+            option::of(seat_strategy()),
+        )
+            .prop_filter_map(
+                "legal play is accepted",
+                |(config, dealer, decks, choices, forfeit)| {
+                    play(config, dealer, decks, choices, forfeit).ok()
+                },
+            )
+    }
+
+    /// Plays a game under `config`, the first hand dealt by `dealer`. Each
+    /// hand is dealt from the next of `decks`, and each action is the legal
+    /// one the next of `choices` picks, until the game is over or either runs
+    /// out. Then `forfeit` forfeits, unless the game is over.
+    pub(crate) fn play(
+        config: Config,
+        dealer: Seat,
+        decks: Vec<Deck<TressetteCard>>,
+        choices: Vec<Index>,
+        forfeit: Option<Seat>,
+    ) -> Result<Session<Tressette>, TestCaseError> {
+        let mut session = Session::<Tressette>::new(config);
+        let mut decks = decks.into_iter();
+        let mut choices = choices.into_iter();
+        loop {
+            match session.status() {
+                Status::Chance => {
+                    let Some(deck) = decks.next() else { break };
+                    let dealer = session.spectate().dealer().map_or(dealer, Seat::next);
+                    session.resolve_chance_with(Deal::from_deck(dealer, deck))?;
+                }
+                Status::ToAct(seats) => {
+                    let Some(choice) = choices.next() else { break };
+                    let [seat] = seats[..] else {
+                        return Err(TestCaseError::fail(format!(
+                            "{seats:?} are waited on together"
+                        )));
+                    };
+                    let legal = session.observe(seat).legal_actions();
+                    if legal.is_empty() {
+                        return Err(TestCaseError::fail("the seat to act has no legal action"));
+                    }
+                    session.act(seat, *choice.get(&legal))?;
+                }
+                Status::Over(_) => return Ok(session),
+            }
+        }
+        if let Some(seat) = forfeit {
+            session.forfeit(seat)?;
+        }
+        Ok(session)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use anyhow::{Context, ensure};
-    use proptest::{prelude::*, test_runner::TestCaseError};
+    use proptest::{
+        prelude::*,
+        strategy::ValueTree,
+        test_runner::{TestCaseError, TestRunner},
+    };
     use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 
     use super::*;
@@ -875,15 +964,9 @@ mod tests {
                 test_utils::{declared_by_seat_strategy, made},
             },
             table::test_utils::seat_strategy,
-            test_utils::config_strategy,
+            test_utils::{MAX_HAND_ACTIONS, config_strategy, played_session_strategy},
         },
     };
-
-    /// The most actions a hand can take: every card played, and every seat
-    /// making every declaration it can, a napoli per suit and an accuso per
-    /// rank.
-    const MAX_HAND_ACTIONS: usize =
-        Seat::ALL.len() * (HAND_SIZE + Suit::ALL.len() + declaration::DeclarableRank::ALL.len());
 
     fn suit(suit: Suit) -> [TressetteCard; HAND_SIZE] {
         ItalianRank::ALL.map(|rank| TressetteCard::new(rank, suit))
@@ -1719,5 +1802,35 @@ mod tests {
             let replay = Session::<Tressette>::replay(config, session.log().to_vec())?;
             prop_assert_eq!(replay, session);
         }
+    }
+
+    /// How many sessions to draw from the played-session strategy. Each kind
+    /// of session is expected in about a fifth of them or more.
+    const SAMPLES: usize = 100;
+
+    #[test]
+    fn played_session_strategy_yields_games_in_progress_won_and_forfeited() -> anyhow::Result<()> {
+        let strategy = played_session_strategy();
+        let mut runner = TestRunner::deterministic();
+        let (mut in_progress, mut won, mut forfeited) = (false, false, false);
+        for _ in 0..SAMPLES {
+            let session = strategy
+                .new_tree(&mut runner)
+                .map_err(|reason| anyhow::anyhow!("{reason}"))?
+                .current();
+            match session.status() {
+                Status::Over(Outcome {
+                    forfeited: Some(_), ..
+                }) => forfeited = true,
+                Status::Over(Outcome {
+                    forfeited: None, ..
+                }) => won = true,
+                Status::Chance | Status::ToAct(_) => in_progress = true,
+            }
+        }
+        ensure!(in_progress, "no game in progress");
+        ensure!(won, "no game won");
+        ensure!(forfeited, "no game forfeited");
+        Ok(())
     }
 }
