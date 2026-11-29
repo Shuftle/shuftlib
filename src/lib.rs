@@ -2,4 +2,6 @@
 
 pub mod cards;
 pub mod engine;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod tressette;

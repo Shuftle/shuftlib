@@ -26,6 +26,11 @@ Each game's module documents its rules and how to play it, with a full example.
 - `tressette`: Tressette for four players in two partnerships, with accusi and
   signals set per regional variant.
 
+## Features
+
+- `testing`: [proptest](https://docs.rs/proptest) strategies for shuftlib's
+  types in `shuftlib::testing`, for property tests in crates that use it.
+
 ## Documentation
 
 Documentation is at [docs.rs/shuftlib](https://docs.rs/shuftlib).

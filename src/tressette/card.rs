@@ -126,6 +126,23 @@ impl From<ItalianCard> for TressetteCard {
     }
 }
 
+impl From<TressetteCard> for ItalianCard {
+    /// Returns the `ItalianCard` a `TressetteCard` is.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use shuftlib::{tressette::TressetteCard, cards::italian::{ItalianCard, ItalianRank, Suit}};
+    ///
+    /// let tressette_card = TressetteCard::new(ItalianRank::King, Suit::Clubs);
+    /// let italian_card: ItalianCard = tressette_card.into();
+    /// assert_eq!(italian_card, ItalianCard::new(ItalianRank::King, Suit::Clubs));
+    /// ```
+    fn from(card: TressetteCard) -> Self {
+        card.card
+    }
+}
+
 impl Deref for TressetteCard {
     type Target = ItalianCard;
 
@@ -186,9 +203,9 @@ impl TressetteCard {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 /// Test utilities for the Tressette card module.
-pub mod test_utils {
+pub(crate) mod test_utils {
     use std::ops::RangeInclusive;
 
     use super::TressetteCard;

@@ -243,9 +243,9 @@ impl<T> IndexMut<Team> for PerTeam<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 /// Test utilities for the Tressette table module.
-pub mod test_utils {
+pub(crate) mod test_utils {
     use super::Seat;
     use proptest::{prelude::*, sample};
 

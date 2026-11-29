@@ -287,7 +287,6 @@ impl<S: Copy> Viewer<S> {
 
 /// Who may receive an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Audience<S> {
     /// Every seat, and anyone watching.
     Everyone,
@@ -394,7 +393,6 @@ impl<S, E> Default for Events<S, E> {
 /// public: everyone can follow the game's progress, even when what happened
 /// is private.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Notice<S> {
     /// A chance outcome was applied.
     Chance,
@@ -479,7 +477,6 @@ impl<S: Copy> Turn<S> {
 
 /// One step of a game's history.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Step<S, A, C> {
     /// A chance outcome was applied.
     Chance(C),

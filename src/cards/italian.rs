@@ -200,11 +200,10 @@ impl Display for ItalianRank {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 /// Test utilities for the Italian card module.
-pub mod test_utils {
-    use super::{ItalianCard, ItalianRank, PerSuit, Suit};
-    use proptest::array::uniform4;
+pub(crate) mod test_utils {
+    use super::{ItalianCard, ItalianRank, Suit};
     use proptest::prelude::*;
     use proptest::sample;
 
@@ -225,10 +224,11 @@ pub mod test_utils {
     }
 
     /// Generates a value for each suit, each drawn from `value`.
+    #[cfg(test)]
     pub(crate) fn per_suit_strategy<S: Strategy>(
         value: S,
-    ) -> impl Strategy<Value = PerSuit<S::Value>> {
-        uniform4(value).prop_map(|[coins, cups, swords, clubs]| PerSuit {
+    ) -> impl Strategy<Value = super::PerSuit<S::Value>> {
+        proptest::array::uniform4(value).prop_map(|[coins, cups, swords, clubs]| super::PerSuit {
             coins,
             cups,
             swords,
