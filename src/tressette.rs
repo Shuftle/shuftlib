@@ -802,7 +802,7 @@ pub(crate) mod test_utils {
     };
     use crate::{
         cards::{deck::Deck, italian::Suit},
-        engine::{Observation, Session, Status, StepOf},
+        engine::{Observation, Session, Status, StepOf, UpdateOf},
     };
     use proptest::{
         collection::vec, option, prelude::*, sample::Index, test_runner::TestCaseError,
@@ -883,42 +883,82 @@ pub(crate) mod test_utils {
     /// Generates a game after random legal play: in progress at any point,
     /// won, or forfeited.
     pub fn played_session_strategy() -> impl Strategy<Value = Session<Tressette>> {
+        (config_strategy(), path_strategy())
+            .prop_filter_map("legal play is accepted", |(config, path)| {
+                play_along(config, path, &mut ()).ok()
+            })
+    }
+
+    /// The choices that decide a game: who deals first, how each hand is
+    /// dealt, which legal action each turn takes, and whether a seat
+    /// forfeits once they run out.
+    #[derive(Debug, Clone)]
+    pub(crate) struct Path {
+        dealer: Seat,
+        decks: Vec<Deck<TressetteCard>>,
+        choices: Vec<Index>,
+        forfeit: Option<Seat>,
+    }
+
+    /// Generates a path through a game, long enough to end it unless the
+    /// teams tie.
+    pub(crate) fn path_strategy() -> impl Strategy<Value = Path> {
         let hands = usize::from(HANDS_TO_DECIDE);
         (
-            config_strategy(),
             seat_strategy(),
             vec(shuffled_deck_strategy(), hands),
             vec(any::<Index>(), 0..=hands * MAX_HAND_ACTIONS),
             option::of(seat_strategy()),
         )
-            .prop_filter_map(
-                "legal play is accepted",
-                |(config, dealer, decks, choices, forfeit)| {
-                    play(config, dealer, decks, choices, forfeit).ok()
-                },
-            )
+            .prop_map(|(dealer, decks, choices, forfeit)| Path {
+                dealer,
+                decks,
+                choices,
+                forfeit,
+            })
     }
 
-    /// Plays a game under `config`, the first hand dealt by `dealer`. Each
-    /// hand is dealt from the next of `decks`, and each action is the legal
-    /// one the next of `choices` picks, until the game is over or either runs
-    /// out. Then `forfeit` forfeits, unless the game is over.
-    pub(crate) fn play(
+    /// Watches a game as it's played.
+    pub(crate) trait Observer {
+        /// Called before `seat` acts.
+        fn before_action(
+            &mut self,
+            _session: &Session<Tressette>,
+            _seat: Seat,
+        ) -> Result<(), TestCaseError> {
+            Ok(())
+        }
+
+        /// Called after each step, with the update it produced.
+        fn after_step(
+            &mut self,
+            _session: &Session<Tressette>,
+            _update: &UpdateOf<Tressette>,
+        ) -> Result<(), TestCaseError> {
+            Ok(())
+        }
+    }
+
+    impl Observer for () {}
+
+    /// Plays a game under `config` along `path`, showing each step to
+    /// `observer`. Each hand is dealt from the next deck, and each action is
+    /// the legal one the next choice picks, until the game is over or either
+    /// runs out. Then the path's seat forfeits, unless the game is over.
+    pub(crate) fn play_along(
         config: Config,
-        dealer: Seat,
-        decks: Vec<Deck<TressetteCard>>,
-        choices: Vec<Index>,
-        forfeit: Option<Seat>,
+        path: Path,
+        observer: &mut impl Observer,
     ) -> Result<Session<Tressette>, TestCaseError> {
         let mut session = Session::<Tressette>::new(config);
-        let mut decks = decks.into_iter();
-        let mut choices = choices.into_iter();
+        let mut decks = path.decks.into_iter();
+        let mut choices = path.choices.into_iter();
         loop {
-            match session.status() {
+            let update = match session.status() {
                 Status::Chance => {
                     let Some(deck) = decks.next() else { break };
-                    let dealer = session.spectate().dealer().map_or(dealer, Seat::next);
-                    session.resolve_chance_with(Deal::from_deck(dealer, deck))?;
+                    let dealer = session.spectate().dealer().map_or(path.dealer, Seat::next);
+                    session.resolve_chance_with(Deal::from_deck(dealer, deck))?
                 }
                 Status::ToAct(seats) => {
                     let Some(choice) = choices.next() else { break };
@@ -927,17 +967,20 @@ pub(crate) mod test_utils {
                             "{seats:?} are waited on together"
                         )));
                     };
+                    observer.before_action(&session, seat)?;
                     let legal = session.observe(seat).legal_actions();
                     if legal.is_empty() {
                         return Err(TestCaseError::fail("the seat to act has no legal action"));
                     }
-                    session.act(seat, *choice.get(&legal))?;
+                    session.act(seat, *choice.get(&legal))?
                 }
                 Status::Over(_) => return Ok(session),
-            }
+            };
+            observer.after_step(&session, &update)?;
         }
-        if let Some(seat) = forfeit {
-            session.forfeit(seat)?;
+        if let Some(seat) = path.forfeit {
+            let update = session.forfeit(seat)?;
+            observer.after_step(&session, &update)?;
         }
         Ok(session)
     }
@@ -951,12 +994,12 @@ mod tests {
         strategy::ValueTree,
         test_runner::{TestCaseError, TestRunner},
     };
-    use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
+    use rand::{SeedableRng, rngs::StdRng};
 
     use super::*;
     use crate::{
         cards::italian::ItalianRank,
-        engine::{ActError, ActResult, Audience, ChanceError, Session, UpdateOf},
+        engine::{ActError, ActResult, Audience, ChanceError, Session, Step, UpdateOf},
         tressette::{
             card::test_utils::cards_strategy,
             declaration::{
@@ -964,7 +1007,10 @@ mod tests {
                 test_utils::{declared_by_seat_strategy, made},
             },
             table::test_utils::seat_strategy,
-            test_utils::{MAX_HAND_ACTIONS, config_strategy, played_session_strategy},
+            test_utils::{
+                MAX_HAND_ACTIONS, Observer, Path, config_strategy, path_strategy, play_along,
+                played_session_strategy,
+            },
         },
     };
 
@@ -1672,84 +1718,83 @@ mod tests {
         Ok(())
     }
 
-    /// Plays a whole game under `config` with deals drawn from `deals` and
-    /// random legal actions from `choices`, plus the odd forfeit, checking
-    /// invariants along the way, and returns it.
-    fn play_out(
+    /// Checks the rules on every step of a game as it's played.
+    struct RuleChecker {
         config: Config,
-        deals: u64,
-        choices: u64,
-    ) -> Result<Session<Tressette>, TestCaseError> {
-        let mut deals = StdRng::seed_from_u64(deals);
-        let mut choices = StdRng::seed_from_u64(choices);
-        let mut session = Session::<Tressette>::new(config);
-        let mut trackers = PerSeat::<Tracker>::default();
-        let mut spectator = Tracker::default();
-        let mut declared = PerTeam::<u8>::default();
-        let mut hand_actions = 0;
-        let mut signalled = PerSeat::<PerSuit<bool>>::default();
-        let mut led = PerSuit::<bool>::default();
-        loop {
-            let update = match session.status() {
-                Status::Chance => session.resolve_chance(&mut deals)?,
-                Status::ToAct(seats) => {
-                    let [seat] = seats[..] else {
-                        return Err(TestCaseError::fail(format!(
-                            "{seats:?} are waited on together"
-                        )));
-                    };
-                    check_legality_is_exact(&session, seat)?;
-                    check_declarable_is_exact(&session, config, seat)?;
-                    check_signals_are_exact(&session, config, seat, signalled[seat], led)?;
-                    if choices.random_ratio(1, 500) {
-                        let quitter = *Seat::ALL
-                            .choose(&mut choices)
-                            .ok_or_else(|| TestCaseError::fail("the table has seats"))?;
-                        session.forfeit(quitter)?
-                    } else {
-                        hand_actions += 1;
-                        prop_assert!(hand_actions <= MAX_HAND_ACTIONS, "the hand never ends");
-                        let legal = session.observe(seat).legal_actions();
-                        let action = *legal.choose(&mut choices).ok_or_else(|| {
-                            TestCaseError::fail("the seat to act has a legal action")
-                        })?;
-                        let leading = session
-                            .observe(seat)
-                            .trick()
-                            .is_some_and(|trick| trick.led_suit().is_none());
-                        let update = session.act(seat, action)?;
-                        if let (true, Action::Play(card) | Action::Lead { card, .. }) =
-                            (leading, action)
-                        {
-                            led[card.suit()] = true;
-                        }
-                        if let Action::Lead { card, .. } = action {
-                            signalled[seat][card.suit()] = true;
-                        }
-                        check_card_event(seat, action, &update)?;
-                        if let Action::Declare(declaration) = action {
-                            check_declared(&session, config, seat, declaration, &update)?;
-                            trackers[seat].made = Some(declaration);
-                        }
-                        update
-                    }
-                }
-                Status::Over(Outcome {
-                    winner,
-                    score,
-                    forfeited,
-                }) => {
-                    match forfeited {
-                        Some(seat) => prop_assert_eq!(winner, seat.team().opponent()),
-                        None => {
-                            prop_assert!(score[winner] >= SCORE_TO_WIN);
-                            prop_assert!(score[winner] > score[winner.opponent()]);
-                        }
-                    }
-                    return Ok(session);
-                }
-            };
+        trackers: PerSeat<Tracker>,
+        spectator: Tracker,
+        declared: PerTeam<u8>,
+        hand_actions: usize,
+        signalled: PerSeat<PerSuit<bool>>,
+        led: PerSuit<bool>,
+        /// Whether the seat about to act leads the trick.
+        leading: bool,
+    }
 
+    impl RuleChecker {
+        fn new(config: Config) -> Self {
+            Self {
+                config,
+                trackers: PerSeat::default(),
+                spectator: Tracker::default(),
+                declared: PerTeam::default(),
+                hand_actions: 0,
+                signalled: PerSeat::default(),
+                led: PerSuit::default(),
+                leading: false,
+            }
+        }
+
+        /// Checks what an action did, and notes what it led, signalled or
+        /// declared.
+        fn check_action(
+            &mut self,
+            session: &Session<Tressette>,
+            seat: Seat,
+            action: Action,
+            update: &UpdateOf<Tressette>,
+        ) -> Result<(), TestCaseError> {
+            if let (true, Action::Play(card) | Action::Lead { card, .. }) = (self.leading, action) {
+                self.led[card.suit()] = true;
+            }
+            if let Action::Lead { card, .. } = action {
+                self.signalled[seat][card.suit()] = true;
+            }
+            check_card_event(seat, action, update)?;
+            if let Action::Declare(declaration) = action {
+                check_declared(session, self.config, seat, declaration, update)?;
+                self.trackers[seat].made = Some(declaration);
+            }
+            Ok(())
+        }
+    }
+
+    impl Observer for RuleChecker {
+        fn before_action(
+            &mut self,
+            session: &Session<Tressette>,
+            seat: Seat,
+        ) -> Result<(), TestCaseError> {
+            check_legality_is_exact(session, seat)?;
+            check_declarable_is_exact(session, self.config, seat)?;
+            check_signals_are_exact(session, self.config, seat, self.signalled[seat], self.led)?;
+            self.hand_actions += 1;
+            prop_assert!(self.hand_actions <= MAX_HAND_ACTIONS, "the hand never ends");
+            self.leading = session
+                .observe(seat)
+                .trick()
+                .is_some_and(|trick| trick.led_suit().is_none());
+            Ok(())
+        }
+
+        fn after_step(
+            &mut self,
+            session: &Session<Tressette>,
+            update: &UpdateOf<Tressette>,
+        ) -> Result<(), TestCaseError> {
+            if let Some(&Step::Act { seat, action }) = session.log().last() {
+                self.check_action(session, seat, action, update)?;
+            }
             prop_assert_eq!(update.step() + 1, session.steps());
             for (audience, event) in update.events().iter() {
                 prop_assert_eq!(
@@ -1760,45 +1805,67 @@ mod tests {
                 );
                 match event {
                     Event::HandDealt { .. } => {
-                        declared = PerTeam::default();
-                        hand_actions = 0;
-                        signalled = PerSeat::default();
-                        led = PerSuit::default();
+                        self.declared = PerTeam::default();
+                        self.hand_actions = 0;
+                        self.signalled = PerSeat::default();
+                        self.led = PerSuit::default();
                     }
                     Event::Declared { seat, declaration } => {
-                        declared[seat.team()] += declaration.points();
+                        self.declared[seat.team()] += declaration.points();
                     }
-                    Event::HandScored { points, .. } => check_hand_points(*points, declared)?,
+                    Event::HandScored { points, .. } => check_hand_points(*points, self.declared)?,
                     _ => {}
                 }
             }
             for seat in Seat::ALL {
                 for event in update.for_seat(seat) {
-                    trackers[seat].apply(Some(seat), event)?;
+                    self.trackers[seat].apply(Some(seat), event)?;
                 }
-                trackers[seat].check_matches(&session.observe(seat))?;
+                self.trackers[seat].check_matches(&session.observe(seat))?;
             }
             for event in update.public_only() {
-                spectator.apply(None, event)?;
+                self.spectator.apply(None, event)?;
             }
-            spectator.check_matches(&session.spectate())?;
+            self.spectator.check_matches(&session.spectate())?;
             if let Some(hand) = session.game().phase.hand() {
                 check_cards_conserved(hand)?;
             }
+            Ok(())
         }
+    }
+
+    /// Plays a game under `config` along `path`, checking the rules on every
+    /// step and how it ended, and returns it.
+    fn play_out(config: Config, path: Path) -> Result<Session<Tressette>, TestCaseError> {
+        let session = play_along(config, path, &mut RuleChecker::new(config))?;
+        if let Status::Over(Outcome {
+            winner,
+            score,
+            forfeited,
+        }) = session.status()
+        {
+            match forfeited {
+                Some(seat) => prop_assert_eq!(winner, seat.team().opponent()),
+                None => {
+                    prop_assert!(score[winner] >= SCORE_TO_WIN);
+                    prop_assert!(score[winner] > score[winner.opponent()]);
+                }
+            }
+        }
+        Ok(session)
     }
 
     proptest! {
         // Checking every card on every turn is slow: fewer games suffice.
         #![proptest_config(ProptestConfig::with_cases(32))]
 
-        /// Whole random games follow the rules under any declaration rules:
+        /// Random games follow the rules under any declaration rules:
         /// exactly the legal actions are accepted, declarations are offered,
         /// announced and scored as the rules say, every seat's view matches
         /// what its events told it, and the log replays into the same game.
         #[test]
-        fn random_games_follow_the_rules_and_replay(config in config_strategy(), deals: u64, choices: u64) {
-            let session = play_out(config, deals, choices)?;
+        fn random_games_follow_the_rules_and_replay(config in config_strategy(), path in path_strategy()) {
+            let session = play_out(config, path)?;
             let replay = Session::<Tressette>::replay(config, session.log().to_vec())?;
             prop_assert_eq!(replay, session);
         }
