@@ -1161,9 +1161,15 @@ mod tests {
     proptest! {
         /// Whatever the score, at most one team has won, a winner has reached
         /// the target and is ahead, and below the target or on a tie the game
-        /// goes on.
+        /// goes on. Ties are drawn on purpose, as independent scores rarely
+        /// tie.
         #[test]
-        fn only_a_team_ahead_at_the_target_wins(north_south in any::<u8>(), east_west in any::<u8>()) {
+        fn only_a_team_ahead_at_the_target_wins(
+            (north_south, east_west) in prop_oneof![
+                (any::<u8>(), any::<u8>()),
+                any::<u8>().prop_map(|score| (score, score)),
+            ],
+        ) {
             let score = PerTeam { north_south, east_west };
             match winner(score) {
                 Some(team) => {
