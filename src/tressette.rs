@@ -107,7 +107,7 @@ pub struct Config {
 }
 
 /// The number of cards each seat is dealt.
-const HAND_SIZE: usize = 10;
+pub const HAND_SIZE: usize = 10;
 
 /// The dealer hands out this many cards at a time.
 const DEAL_BATCH: usize = 5;
@@ -150,32 +150,30 @@ impl Phase {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Deal {
     dealer: Seat,
-    hands: PerSeat<Vec<TressetteCard>>,
+    hands: PerSeat<[TressetteCard; HAND_SIZE]>,
 }
 
 /// Why hands can't make a [`Deal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
-#[error("the deal must give ten cards to each seat, the whole deck between them")]
-pub struct IncompleteDeal;
+#[error("a card is dealt more than once")]
+pub struct RepeatedCard;
 
 impl Deal {
     /// Returns the deal of `hands` by `dealer`.
     ///
     /// # Errors
     ///
-    /// Returns [`IncompleteDeal`] unless the hands hold ten cards each, the
-    /// whole deck between them.
-    pub fn new(dealer: Seat, hands: PerSeat<Vec<TressetteCard>>) -> Result<Self, IncompleteDeal> {
-        let distinct: HashSet<TressetteCard> = Seat::ALL
-            .iter()
-            .flat_map(|&seat| hands[seat].iter().copied())
-            .collect();
-        let complete = distinct.len() == Seat::ALL.len() * HAND_SIZE
-            && Seat::ALL.iter().all(|&seat| hands[seat].len() == HAND_SIZE);
-        if complete {
+    /// Returns [`RepeatedCard`] if a card is in the hands more than once.
+    pub fn new(
+        dealer: Seat,
+        hands: PerSeat<[TressetteCard; HAND_SIZE]>,
+    ) -> Result<Self, RepeatedCard> {
+        let distinct: HashSet<TressetteCard> =
+            Seat::ALL.iter().flat_map(|&seat| hands[seat]).collect();
+        if distinct.len() == Seat::ALL.len() * HAND_SIZE {
             Ok(Self { dealer, hands })
         } else {
-            Err(IncompleteDeal)
+            Err(RepeatedCard)
         }
     }
 
@@ -185,7 +183,7 @@ impl Deal {
     }
 
     /// Returns the cards each seat is dealt.
-    pub fn hands(&self) -> &PerSeat<Vec<TressetteCard>> {
+    pub fn hands(&self) -> &PerSeat<[TressetteCard; HAND_SIZE]> {
         &self.hands
     }
 
@@ -199,12 +197,19 @@ impl Deal {
 
     /// Deals `deck` from `dealer`, five cards at a time from the top,
     /// starting from the seat after them.
-    fn from_deck(dealer: Seat, mut deck: Deck<TressetteCard>) -> Self {
-        let mut hands = PerSeat::<Vec<TressetteCard>>::default();
-        let mut drawn = 0;
-        while let Some(card) = deck.draw() {
-            hands[dealer.after(drawn / DEAL_BATCH + 1)].push(card);
-            drawn += 1;
+    fn from_deck(dealer: Seat, deck: Deck<TressetteCard>) -> Self {
+        let mut hands = PerSeat::<[TressetteCard; HAND_SIZE]>::default();
+        for seat in Seat::ALL {
+            // The top of the deck is its last card.
+            let dealt = deck
+                .iter()
+                .rev()
+                .enumerate()
+                .filter(|(drawn, _)| dealer.after(drawn / DEAL_BATCH + 1) == seat)
+                .map(|(_, &card)| card);
+            for (slot, card) in hands[seat].iter_mut().zip(dealt) {
+                *slot = card;
+            }
         }
         Self { dealer, hands }
     }
@@ -315,7 +320,7 @@ pub enum Event {
     /// event.
     CardsReceived {
         /// The cards dealt.
-        cards: Vec<TressetteCard>,
+        cards: [TressetteCard; HAND_SIZE],
     },
     /// A card was played.
     CardPlayed {
@@ -705,16 +710,11 @@ impl Game for Tressette {
         let mut events = Events::new();
         events.public(Event::HandDealt { dealer });
         for seat in Seat::ALL {
-            events.private(
-                seat,
-                Event::CardsReceived {
-                    cards: hands[seat].clone(),
-                },
-            );
+            events.private(seat, Event::CardsReceived { cards: hands[seat] });
         }
         self.dealer = Some(dealer);
         self.phase = Phase::Playing(Box::new(Hand {
-            cards: hands,
+            cards: PerSeat::from_fn(|seat| hands[seat].to_vec()),
             taken: PerTeam::default(),
             trick: Trick::new(dealer.next()),
             last_trick: None,
@@ -839,11 +839,8 @@ mod tests {
         },
     };
 
-    fn suit(suit: Suit) -> Vec<TressetteCard> {
-        ItalianRank::ALL
-            .iter()
-            .map(|&rank| TressetteCard::new(rank, suit))
-            .collect()
+    fn suit(suit: Suit) -> [TressetteCard; HAND_SIZE] {
+        ItalianRank::ALL.map(|rank| TressetteCard::new(rank, suit))
     }
 
     fn card(rank: ItalianRank, suit: Suit) -> TressetteCard {
@@ -851,7 +848,7 @@ mod tests {
     }
 
     /// Each seat holds a whole suit.
-    fn by_suit() -> PerSeat<Vec<TressetteCard>> {
+    fn by_suit() -> PerSeat<[TressetteCard; HAND_SIZE]> {
         PerSeat {
             north: suit(Suit::Coins),
             east: suit(Suit::Cups),
@@ -960,7 +957,7 @@ mod tests {
 
     #[test]
     fn cards_not_in_hand_are_rejected_before_suit_is_checked() -> anyhow::Result<()> {
-        let mut session = playing(by_suit());
+        let mut session = playing(PerSeat::from_fn(|seat| by_suit()[seat].to_vec()));
         play(
             &mut session,
             Seat::West,
@@ -1049,37 +1046,22 @@ mod tests {
             }
         }
 
-        /// Hands with a card moved to another hand, dropped, or replaced by a
-        /// copy of another make no deal.
+        /// Hands with a card replaced by a copy of another make no deal.
         #[test]
-        fn incomplete_deals_are_rejected(
+        fn repeated_cards_are_rejected(
             seed: u64,
             from in seat_strategy(),
             to in seat_strategy(),
             card in 0usize..HAND_SIZE,
             other in 0usize..HAND_SIZE,
-            mistake in 0u8..3,
         ) {
+            prop_assume!(from != to || card != other);
             let deal = Deal::shuffled(Seat::North, &mut StdRng::seed_from_u64(seed));
-            let mut hands = deal.hands().clone();
+            let mut hands = *deal.hands();
             let missing = |position: usize| TestCaseError::fail(format!("no card at {position}"));
-            let picked = *hands[from].get(card).ok_or_else(|| missing(card))?;
-            match mistake {
-                0 => {
-                    prop_assume!(from != to);
-                    hands[from].retain(|held| *held != picked);
-                    hands[to].push(picked);
-                }
-                1 => {
-                    hands[from].retain(|held| *held != picked);
-                }
-                _ => {
-                    prop_assume!(from != to || card != other);
-                    let copy = *hands[to].get(other).ok_or_else(|| missing(other))?;
-                    *hands[from].get_mut(card).ok_or_else(|| missing(card))? = copy;
-                }
-            }
-            prop_assert_eq!(Deal::new(deal.dealer(), hands), Err(IncompleteDeal));
+            let copy = *hands[to].get(other).ok_or_else(|| missing(other))?;
+            *hands[from].get_mut(card).ok_or_else(|| missing(card))? = copy;
+            prop_assert_eq!(Deal::new(deal.dealer(), hands), Err(RepeatedCard));
         }
     }
 
@@ -1127,7 +1109,7 @@ mod tests {
 
     #[test]
     fn forfeiting_loses_the_game_for_the_team() -> anyhow::Result<()> {
-        let mut session = playing(by_suit());
+        let mut session = playing(PerSeat::from_fn(|seat| by_suit()[seat].to_vec()));
         // West is to play, but any seat may forfeit.
         ensure!(to_act(&session)? == Some(Seat::West));
         let update = session.forfeit(Seat::South)?;
@@ -1212,7 +1194,7 @@ mod tests {
             first.into_iter().chain(second).collect::<Vec<_>>()
         };
         ensure!(
-            deal.hands
+            PerSeat::from_fn(|seat| deal.hands[seat].to_vec())
                 == PerSeat {
                     north: hand(cards(Suit::Clubs, high), cards(Suit::Cups, high)),
                     west: hand(cards(Suit::Clubs, low), cards(Suit::Cups, low)),
@@ -1273,7 +1255,7 @@ mod tests {
                         ..Self::default()
                     };
                 }
-                Event::CardsReceived { cards } => self.hand.clone_from(cards),
+                Event::CardsReceived { cards } => self.hand = cards.to_vec(),
                 Event::CardPlayed { seat: player, card } => {
                     if Some(*player) == viewer {
                         let position = self

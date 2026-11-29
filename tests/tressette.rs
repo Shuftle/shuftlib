@@ -9,12 +9,7 @@ use shuftlib::{
 
 #[test]
 fn a_deal_made_with_real_cards_can_be_entered() -> anyhow::Result<()> {
-    let suit = |suit| {
-        ItalianRank::ALL
-            .into_iter()
-            .map(|rank| TressetteCard::new(rank, suit))
-            .collect::<Vec<_>>()
-    };
+    let suit = |suit| ItalianRank::ALL.map(|rank| TressetteCard::new(rank, suit));
     let deal = Deal::new(
         Seat::East,
         PerSeat {
