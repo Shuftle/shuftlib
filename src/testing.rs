@@ -13,8 +13,8 @@ pub use crate::{
         },
         signal::test_utils::{signal_rules_strategy, signal_strategy, signals_strategy},
         test_utils::{
-            cards_of_size, cards_strategy, config_strategy, hand_strategy, seat_strategy,
-            tressette_card_strategy, trick_strategy,
+            action_strategy, cards_of_size, cards_strategy, config_strategy, deal_strategy,
+            hand_strategy, seat_strategy, step_strategy, tressette_card_strategy, trick_strategy,
         },
     },
 };

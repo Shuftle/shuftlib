@@ -793,8 +793,11 @@ impl Game for Tressette {
 /// Test utilities for the Tressette module.
 pub(crate) mod test_utils {
     use super::{
-        Config, HAND_SIZE, TressetteCard, declaration::test_utils::declaration_rules_strategy,
+        Action, Config, Deal, HAND_SIZE, Tressette, TressetteCard, deck,
+        declaration::test_utils::{declaration_rules_strategy, declaration_strategy},
+        signal::test_utils::signal_strategy,
     };
+    use crate::{cards::deck::Deck, engine::StepOf};
     use proptest::prelude::*;
 
     pub use super::{
@@ -818,6 +821,40 @@ pub(crate) mod test_utils {
     /// Generates a hand a seat could hold: 1 to [`HAND_SIZE`] distinct cards.
     pub fn hand_strategy() -> impl Strategy<Value = Vec<TressetteCard>> {
         cards_of_size(1..=HAND_SIZE)
+    }
+
+    /// Generates any deal: any dealer, and the whole deck shuffled into the
+    /// four hands.
+    pub fn deal_strategy() -> impl Strategy<Value = Deal> {
+        (seat_strategy(), shuffled_deck_strategy())
+            .prop_map(|(dealer, deck)| Deal::from_deck(dealer, deck))
+    }
+
+    /// Generates the whole deck, in any order.
+    pub(crate) fn shuffled_deck_strategy() -> impl Strategy<Value = Deck<TressetteCard>> {
+        Just(deck().into_iter().collect::<Vec<_>>())
+            .prop_shuffle()
+            .prop_map(Deck::from)
+    }
+
+    /// Generates any action, whether or not it could be taken.
+    pub fn action_strategy() -> impl Strategy<Value = Action> {
+        prop_oneof![
+            tressette_card_strategy().prop_map(Action::Play),
+            declaration_strategy().prop_map(Action::Declare),
+            (tressette_card_strategy(), signal_strategy())
+                .prop_map(|(card, signal)| Action::Lead { card, signal }),
+        ]
+    }
+
+    /// Generates any step, whether or not it could be taken.
+    pub fn step_strategy() -> impl Strategy<Value = StepOf<Tressette>> {
+        prop_oneof![
+            deal_strategy().prop_map(StepOf::<Tressette>::Chance),
+            (seat_strategy(), action_strategy())
+                .prop_map(|(seat, action)| StepOf::<Tressette>::Act { seat, action }),
+            seat_strategy().prop_map(|seat| StepOf::<Tressette>::Forfeit { seat }),
+        ]
     }
 }
 
