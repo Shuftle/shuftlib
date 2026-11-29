@@ -187,6 +187,12 @@ impl Deal {
         &self.hands
     }
 
+    /// Returns the dealer and the hands, consuming the deal.
+    pub fn into_parts(self) -> (Seat, PerSeat<[TressetteCard; HAND_SIZE]>) {
+        let Self { dealer, hands } = self;
+        (dealer, hands)
+    }
+
     /// Shuffles the deck with `rng` and deals it from `dealer`, five cards at
     /// a time starting from the seat after them.
     pub fn shuffled(dealer: Seat, rng: &mut impl Rng) -> Self {
@@ -1062,6 +1068,14 @@ mod tests {
             let copy = *hands[to].get(other).ok_or_else(|| missing(other))?;
             *hands[from].get_mut(card).ok_or_else(|| missing(card))? = copy;
             prop_assert_eq!(Deal::new(deal.dealer(), hands), Err(RepeatedCard));
+        }
+
+        /// A deal gives back the dealer and hands it was made from.
+        #[test]
+        fn deals_come_apart_into_what_made_them(seed: u64, dealer in seat_strategy()) {
+            let hands = *Deal::shuffled(dealer, &mut StdRng::seed_from_u64(seed)).hands();
+            let deal = Deal::new(dealer, hands)?;
+            prop_assert_eq!(deal.into_parts(), (dealer, hands));
         }
     }
 

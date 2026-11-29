@@ -110,7 +110,7 @@ impl Deck<FrenchWithJoker> {
     /// assert_eq!(deck.iter().filter(|c| matches!(c, FrenchWithJoker::Joker(_))).count(), 2);
     /// ```
     pub fn french_with_jokers(jokers: u8) -> Deck<FrenchWithJoker> {
-        let mut cards = Vec::with_capacity(FRENCH_CARDS + jokers as usize);
+        let mut cards = Vec::with_capacity(FRENCH_CARDS + usize::from(jokers));
         for suit in french::Suit::ALL {
             for rank in FrenchRank::ALL {
                 cards.push(FrenchWithJoker::Normal(FrenchCard::new(rank, suit)));
