@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/Shuftle/shuftlib/compare/v0.6.0...v0.7.0) - 2026-11-29
+
+### Added
+
+- [**breaking**] deals as arrays, testing strategies and server-facing conversions ([#30](https://github.com/Shuftle/shuftlib/pull/30))
+
 ## [0.6.0](https://github.com/Shuftle/shuftlib/compare/v0.5.0...v0.6.0) - 2026-11-28
 
 ### Added
