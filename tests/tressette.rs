@@ -20,7 +20,7 @@ fn a_deal_made_with_real_cards_can_be_entered() -> anyhow::Result<()> {
         },
     )?;
     let mut session = Session::<Tressette>::new(Config::default());
-    session.resolve_chance_with(deal)?;
+    session.apply_chance(deal)?;
     ensure!(session.observe(Seat::South).hand() == suit(Suit::Swords));
     ensure!(session.status().to_act() == [Seat::North]);
     ensure!(session.spectate().hand().is_empty());

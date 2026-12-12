@@ -958,7 +958,7 @@ pub(crate) mod test_utils {
                 Status::Chance => {
                     let Some(deck) = decks.next() else { break };
                     let dealer = session.spectate().dealer().map_or(path.dealer, Seat::next);
-                    session.resolve_chance_with(Deal::from_deck(dealer, deck))?
+                    session.apply_chance(Deal::from_deck(dealer, deck))?
                 }
                 Status::ToAct(seats) => {
                     let Some(choice) = choices.next() else { break };
@@ -1343,7 +1343,7 @@ mod tests {
             hands: by_suit(),
         };
         let mut session = Session::<Tressette>::new(Config::default());
-        session.resolve_chance_with(deal(Seat::North))?;
+        session.apply_chance(deal(Seat::North))?;
         ensure!(session.observe(Seat::South).hand() == suit(Suit::Swords));
         ensure!(to_act(&session)? == Some(Seat::West));
         play_hand(&mut session)?;
@@ -1351,13 +1351,13 @@ mod tests {
         // The deal passes on from North to West.
         let before = session.clone();
         ensure!(
-            session.resolve_chance_with(deal(Seat::South))
+            session.apply_chance(deal(Seat::South))
                 == Err(ChanceError::Illegal(Error::WrongDealer {
                     expected: Seat::West
                 }))
         );
         ensure!(session == before);
-        session.resolve_chance_with(deal(Seat::West))?;
+        session.apply_chance(deal(Seat::West))?;
         Ok(())
     }
 

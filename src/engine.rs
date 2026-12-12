@@ -10,7 +10,7 @@
 //! [`Turn`] that only it can create. Chance outcomes are ordinary values:
 //! the host either has the game sample one from a random number generator
 //! ([`Session::resolve_chance`]), or supplies a specific one
-//! ([`Session::resolve_chance_with`]), e.g. to replay a deal dealt with real
+//! ([`Session::apply_chance`]), e.g. to replay a deal dealt with real
 //! cards. Either way, the outcome is recorded, so a game is fully determined
 //! by its [config](Game::Config) and its [`Step`]s, which is what makes
 //! [`Session::replay`] possible.
@@ -528,7 +528,7 @@ pub enum ActError<S, E> {
 /// rejected.
 pub type ActResult<G> = Result<UpdateOf<G>, ActError<<G as Game>::Seat, <G as Game>::Error>>;
 
-/// Why [`Session::resolve_chance`] or [`Session::resolve_chance_with`]
+/// Why [`Session::resolve_chance`] or [`Session::apply_chance`]
 /// failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ChanceError<E> {
@@ -545,7 +545,7 @@ pub enum ChanceError<E> {
     Illegal(E),
 }
 
-/// What [`Session::resolve_chance`] and [`Session::resolve_chance_with`]
+/// What [`Session::resolve_chance`] and [`Session::apply_chance`]
 /// return: the step's update, or why it failed.
 pub type ChanceResult<G> = Result<UpdateOf<G>, ChanceError<<G as Game>::Error>>;
 
@@ -662,7 +662,7 @@ impl<G: Game> Session<G> {
     fn apply(&mut self, step: usize, entry: StepOf<G>) -> Result<UpdateOf<G>, ReplayErrorOf<G>> {
         match entry {
             Step::Chance(outcome) => self
-                .resolve_chance_with(outcome)
+                .apply_chance(outcome)
                 .map_err(|error| ReplayError::Chance { step, error }),
             Step::Act { seat, action } => self
                 .act(seat, action)
@@ -720,7 +720,7 @@ impl<G: Game> Session<G> {
             .game
             .sample_chance(rng)
             .ok_or(ChanceError::NothingSampled)?;
-        self.apply_chance(outcome)
+        self.apply_awaited_chance(outcome)
     }
 
     /// Applies `outcome` to the chance step the game is waiting for, e.g. a
@@ -730,16 +730,16 @@ impl<G: Game> Session<G> {
     ///
     /// Returns an error, leaving the game unchanged, if the game isn't
     /// waiting for a chance outcome or if `outcome` isn't possible.
-    pub fn resolve_chance_with(&mut self, outcome: G::Chance) -> ChanceResult<G> {
+    pub fn apply_chance(&mut self, outcome: G::Chance) -> ChanceResult<G> {
         if !matches!(self.game.status(), Status::Chance) {
             return Err(ChanceError::NotAwaitingChance);
         }
-        self.apply_chance(outcome)
+        self.apply_awaited_chance(outcome)
     }
 
     /// Applies `outcome` to the chance step the game is known to be waiting
     /// for.
-    fn apply_chance(&mut self, outcome: G::Chance) -> ChanceResult<G> {
+    fn apply_awaited_chance(&mut self, outcome: G::Chance) -> ChanceResult<G> {
         let events = self
             .game
             .apply_chance(outcome.clone())
@@ -1110,7 +1110,7 @@ mod tests {
 
     fn started(secret: u8) -> anyhow::Result<Session<Guessing>> {
         let mut session = Session::<Guessing>::new(10);
-        session.resolve_chance_with(secret)?;
+        session.apply_chance(secret)?;
         Ok(session)
     }
 
@@ -1151,17 +1151,17 @@ mod tests {
     fn chance_outcomes_can_be_forced_and_are_checked() -> anyhow::Result<()> {
         let mut session = Session::<Guessing>::new(10);
         let before = session.clone();
-        ensure!(session.resolve_chance_with(10) == Err(ChanceError::Illegal(Error::OutOfRange)));
+        ensure!(session.apply_chance(10) == Err(ChanceError::Illegal(Error::OutOfRange)));
         ensure!(session == before);
 
-        let update = session.resolve_chance_with(4)?;
+        let update = session.apply_chance(4)?;
         ensure!(update.notice() == &Notice::Chance);
         ensure!(
             update.events().for_seat(Seat::First).collect::<Vec<_>>()
                 == [&Event::SecretIsEven(true)]
         );
         ensure!(session.log() == [Step::Chance(4)]);
-        ensure!(session.resolve_chance_with(4) == Err(ChanceError::NotAwaitingChance));
+        ensure!(session.apply_chance(4) == Err(ChanceError::NotAwaitingChance));
         ensure!(
             session.resolve_chance(&mut StdRng::seed_from_u64(1))
                 == Err(ChanceError::NotAwaitingChance)
@@ -1223,7 +1223,7 @@ mod tests {
         // gets its turn.
         let mut session = Session::<Faulty>::new(1);
         session.forfeit(Seat::First)?;
-        session.resolve_chance_with(0)?;
+        session.apply_chance(0)?;
         ensure!(session.status().to_act() == [Seat::First]);
         let before = session.clone();
         ensure!(
@@ -1259,7 +1259,7 @@ mod tests {
     fn every_update_carries_its_step_and_a_public_notice() -> anyhow::Result<()> {
         let mut session = Session::<Guessing>::new(10);
         let updates = [
-            session.resolve_chance_with(3)?,
+            session.apply_chance(3)?,
             session.act(Seat::First, Action::Guess(0))?,
             session.forfeit(Seat::Second)?,
         ];
