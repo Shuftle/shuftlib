@@ -308,7 +308,7 @@ impl<S: Eq> Audience<S> {
 
 /// The events a game produced for one step, in order, each with its
 /// [`Audience`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Events<S, E> {
     events: Vec<(Audience<S>, E)>,
 }
@@ -396,7 +396,7 @@ pub enum Notice<S> {
 
 /// What one step did: its position in the game, its public [`Notice`], and
 /// the game's [`Events`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Update<S, E> {
     step: usize,
     notice: Notice<S>,
@@ -438,7 +438,7 @@ pub type UpdateOf<G> = Update<<G as Game>::Seat, <G as Game>::Event>;
 
 /// What one viewer sees of an [`Update`]: its position in the game, its
 /// public [`Notice`], and only the events that viewer may receive.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UpdateSeen<S, E> {
     step: usize,
     notice: Notice<S>,
@@ -467,7 +467,7 @@ pub type UpdateSeenOf<G> = UpdateSeen<<G as Game>::Seat, <G as Game>::Event>;
 
 /// The seat taking a step, handed to [`Game::act`] and [`Game::forfeit`]
 /// by [`Session`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Turn<S> {
     seat: S,
 }
@@ -480,7 +480,7 @@ impl<S: Copy> Turn<S> {
 }
 
 /// One step of a game's history.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Step<S, A, C> {
     /// A chance outcome was applied.
     Chance(C),
@@ -499,7 +499,7 @@ pub enum Step<S, A, C> {
 }
 
 /// Why [`Session::act`] rejected an action.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum ActError<S, E> {
     /// The game is waiting for a chance outcome, not for an action.
     #[error("the game is waiting for a chance outcome, not for an action")]
@@ -530,7 +530,7 @@ pub type ActResult<G> = Result<UpdateOf<G>, ActError<<G as Game>::Seat, <G as Ga
 
 /// Why [`Session::resolve_chance`] or [`Session::apply_chance`]
 /// failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum ChanceError<E> {
     /// The game isn't waiting for a chance outcome.
     #[error("the game is not waiting for a chance outcome")]
@@ -550,7 +550,7 @@ pub enum ChanceError<E> {
 pub type ChanceResult<G> = Result<UpdateOf<G>, ChanceError<<G as Game>::Error>>;
 
 /// Why [`Session::forfeit`] failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum ForfeitError<S> {
     /// The game is already over.
     #[error("the game is already over")]
@@ -570,7 +570,7 @@ pub enum ForfeitError<S> {
 }
 
 /// Why [`Session::replay`] failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum ReplayError<S, E> {
     /// A chance step was rejected.
     #[error("step {step}: {error}")]

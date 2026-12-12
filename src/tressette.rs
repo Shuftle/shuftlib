@@ -374,7 +374,7 @@ pub enum Event {
 }
 
 /// Why an action or a deal breaks the rules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum Error {
     /// No hand is being played. [`Session`](crate::engine::Session) only
     /// lets seats act during a hand, so it never returns this.
