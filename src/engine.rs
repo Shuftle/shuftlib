@@ -388,7 +388,7 @@ pub enum Notice<S> {
         seat: S,
     },
     /// `seat` forfeited.
-    Forfeit {
+    Forfeited {
         /// The seat that forfeited.
         seat: S,
     },
@@ -768,7 +768,7 @@ impl<G: Game> Session<G> {
         }
         let events = self.game.forfeit(Turn { seat });
         self.forfeited.push(seat);
-        Ok(self.record(Step::Forfeit { seat }, Notice::Forfeit { seat }, events))
+        Ok(self.record(Step::Forfeit { seat }, Notice::Forfeited { seat }, events))
     }
 
     fn record(
@@ -1187,7 +1187,7 @@ mod tests {
         // Even a seat the game isn't waiting on.
         let mut session = started(5)?;
         let update = session.forfeit(Seat::Second)?;
-        ensure!(update.notice() == &Notice::Forfeit { seat: Seat::Second });
+        ensure!(update.notice() == &Notice::Forfeited { seat: Seat::Second });
         ensure!(
             update.events().public_only().collect::<Vec<_>>()
                 == [&Event::Lost { seat: Seat::Second }]
@@ -1269,7 +1269,7 @@ mod tests {
                 == [
                     Notice::Chance,
                     Notice::Acted { seat: Seat::First },
-                    Notice::Forfeit { seat: Seat::Second },
+                    Notice::Forfeited { seat: Seat::Second },
                 ]
         );
         ensure!(session.steps() == 3);
@@ -1327,7 +1327,7 @@ mod tests {
         prop_oneof![
             Just(Notice::Chance),
             any::<u8>().prop_map(|seat| Notice::Acted { seat }),
-            any::<u8>().prop_map(|seat| Notice::Forfeit { seat }),
+            any::<u8>().prop_map(|seat| Notice::Forfeited { seat }),
         ]
     }
 
