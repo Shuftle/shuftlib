@@ -2,7 +2,7 @@
 
 Shuftlib is a Rust library for implementing turn-based games.
 
-Every game is a state machine implementing the `Game` trait. A `Session`
+Every game is a state machine implementing the [`Game`] trait. A [`Session`]
 drives it: it checks who may act, records every step so a
 game can be replayed from its log alone, and only lets players see what
 they're allowed to know.
@@ -23,7 +23,7 @@ they're allowed to know.
 
 Each game's module documents its rules and how to play it, with a full example.
 
-- `tressette`: Tressette for four players in two partnerships, with accusi and
+- [`tressette`]: Tressette for four players in two partnerships, with accusi and
   signals set per regional variant.
 
 ## Features
@@ -40,3 +40,7 @@ Documentation is at [docs.rs/shuftlib](https://docs.rs/shuftlib).
 Licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only).
 
 See the [LICENSE](https://github.com/Shuftle/shuftlib/blob/main/LICENSE) file for details.
+
+[`Game`]: https://docs.rs/shuftlib/latest/shuftlib/engine/trait.Game.html
+[`Session`]: https://docs.rs/shuftlib/latest/shuftlib/engine/struct.Session.html
+[`tressette`]: https://docs.rs/shuftlib/latest/shuftlib/tressette/index.html

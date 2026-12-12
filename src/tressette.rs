@@ -3,15 +3,16 @@
 //! - Each seat must follow the led suit if it can; the strongest card of that
 //!   suit takes the trick. From strongest: Three, Two, Ace, King, Knight, Jack,
 //!   then Seven down to Four.
-//! - A hand is worth eleven points: a point per three thirds taken (see
-//!   [`TressetteCard::thirds`]), and one for the last trick.
+//! - Cards are worth thirds of a point (see [`TressetteCard::thirds`]). A team
+//!   scores a point for every three thirds it took, and one for the last
+//!   trick: eleven points a hand.
 //! - A team wins with at least [`SCORE_TO_WIN`] points and more than the other.
-//! - Accusi ([`declaration`]) are declared on the seat's turn, before it plays,
-//!   and count only for a team that scored from its tricks, the last one
-//!   included.
+//! - Declarations (accusi, see [`declaration`]) are made on the seat's turn,
+//!   before it plays, and count only for a team that scored from its tricks,
+//!   the last one included.
 //! - Signals ([`signal`]) are given only with a lead.
-//! - When accusi may be made, what others learn from them, and which signals
-//!   are allowed are set by the [`Config`].
+//! - When declarations may be made, what others learn from them, and which
+//!   signals are allowed are set by the [`Config`].
 //! - A seat that [forfeits](crate::engine::Session::forfeit) loses the game for
 //!   its team.
 //!
@@ -19,9 +20,9 @@
 //!
 //! ```
 //! # use std::error::Error;
-//! use shuftlib::rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 //! use shuftlib::{
 //!     engine::{Observation, Session, Status},
+//!     rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom},
 //!     tressette::{
 //!         Config, Tressette,
 //!         declaration::{Declarations, Visibility, Window},

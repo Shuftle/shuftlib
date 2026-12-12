@@ -1,3 +1,9 @@
+// These link definitions come before the README, so in the generated docs
+// they win over its docs.rs links and point to this version's items.
+#![doc = "[`Game`]: engine::Game"]
+#![doc = "[`Session`]: engine::Session"]
+#![doc = "[`tressette`]: tressette"]
+#![doc = ""]
 #![doc = include_str!("../README.md")]
 
 pub mod cards;
