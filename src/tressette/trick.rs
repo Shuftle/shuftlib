@@ -173,6 +173,18 @@ fn plays<I: IntoIterator<Item = TressetteCard>>(
         .map(move |(turn, card)| (leader.after(turn), card))
 }
 
+/// Returns the cards of `hand` its seat may play on `trick`.
+pub(super) fn playable(hand: &[TressetteCard], trick: &Trick) -> Vec<TressetteCard> {
+    hand.iter()
+        .copied()
+        .filter(|&card| {
+            Held::new(card, hand)
+                .and_then(|held| held.follow(trick))
+                .is_ok()
+        })
+        .collect()
+}
+
 /// A card a seat holds, with the hand it's in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Held<'a> {

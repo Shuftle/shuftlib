@@ -452,6 +452,7 @@ pub struct View {
     score: PerTeam<u8>,
     dealer: Option<Seat>,
     declared: PerSeat<Vec<DeclarationSeen>>,
+    legal_cards: Vec<TressetteCard>,
     declarable: Vec<Declaration>,
     leads: Vec<(TressetteCard, Signal)>,
 }
@@ -509,20 +510,8 @@ impl View {
 
     /// Returns the cards the observing seat may play. Empty when it's not
     /// that seat's turn, and for a spectator.
-    pub fn legal_cards(&self) -> Vec<TressetteCard> {
-        match (&self.trick, self.viewer.seat()) {
-            (Some(trick), Some(seat)) if self.status.to_act().contains(&seat) => self
-                .hand
-                .iter()
-                .copied()
-                .filter(|&card| {
-                    Held::new(card, &self.hand)
-                        .and_then(|held| held.follow(trick))
-                        .is_ok()
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
+    pub fn legal_cards(&self) -> &[TressetteCard] {
+        &self.legal_cards
     }
 
     /// Returns the declarations the observing seat may make now. Empty when
@@ -551,8 +540,9 @@ impl Observation for View {
     }
 
     fn legal_actions(&self) -> Vec<Action> {
-        self.legal_cards()
-            .into_iter()
+        self.legal_cards
+            .iter()
+            .copied()
             .map(Action::Play)
             .chain(self.declarable.iter().copied().map(Action::Declare))
             .chain(
@@ -772,6 +762,8 @@ impl Game for Tressette {
                         .collect()
                 })
             }),
+            legal_cards: to_act
+                .map_or_default(|(hand, seat)| trick::playable(&hand.cards[seat], &hand.trick)),
             declarable: to_act.map_or_default(|(hand, seat)| {
                 declaration::allowed(&hand.declaration_context(self.config.declarations, seat))
             }),
@@ -1878,6 +1870,24 @@ mod tests {
             let session = play_out(config, path)?;
             let replay = Session::<Tressette>::replay(config, session.log().to_vec())?;
             prop_assert_eq!(replay, session);
+        }
+
+        /// The cards a view lists as legal are exactly those of its legal
+        /// plays, in hand order.
+        #[test]
+        fn legal_cards_are_the_cards_of_the_legal_plays(session in played_session_strategy()) {
+            for seat in Seat::ALL {
+                let view = session.observe(seat);
+                let plays: Vec<_> = view
+                    .legal_actions()
+                    .into_iter()
+                    .filter_map(|action| match action {
+                        Action::Play(card) => Some(card),
+                        Action::Declare(_) | Action::Lead { .. } => None,
+                    })
+                    .collect();
+                prop_assert_eq!(view.legal_cards(), plays.as_slice());
+            }
         }
     }
 
