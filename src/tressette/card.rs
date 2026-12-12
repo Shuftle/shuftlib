@@ -223,11 +223,11 @@ pub(crate) mod test_utils {
     /// Generates any set of distinct Tressette cards, from none to the whole
     /// deck.
     pub fn cards_strategy() -> impl Strategy<Value = Vec<TressetteCard>> {
-        cards_of_size(0..=deck().len())
+        cards_of_size_strategy(0..=deck().len())
     }
 
     /// Generates any set of distinct Tressette cards whose size is in `sizes`.
-    pub fn cards_of_size(
+    pub fn cards_of_size_strategy(
         sizes: RangeInclusive<usize>,
     ) -> impl Strategy<Value = Vec<TressetteCard>> {
         sample::subsequence(deck().into_iter().collect::<Vec<_>>(), sizes)

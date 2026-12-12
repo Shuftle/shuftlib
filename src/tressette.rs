@@ -809,7 +809,7 @@ pub(crate) mod test_utils {
     };
 
     pub use super::{
-        card::test_utils::{cards_of_size, cards_strategy, tressette_card_strategy},
+        card::test_utils::{cards_of_size_strategy, cards_strategy, tressette_card_strategy},
         table::test_utils::seat_strategy,
         trick::test_utils::trick_strategy,
     };
@@ -828,7 +828,7 @@ pub(crate) mod test_utils {
 
     /// Generates a hand a seat could hold: 1 to [`HAND_SIZE`] distinct cards.
     pub fn hand_strategy() -> impl Strategy<Value = Vec<TressetteCard>> {
-        cards_of_size(1..=HAND_SIZE)
+        cards_of_size_strategy(1..=HAND_SIZE)
     }
 
     /// Generates any deal: any dealer, and the whole deck shuffled into the
