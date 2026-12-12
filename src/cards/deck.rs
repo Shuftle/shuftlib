@@ -13,7 +13,7 @@ use crate::cards::{
     italian::{ItalianCard, ItalianRank},
 };
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Hash)]
 /// Represents a deck of cards. Cards can be added or removed at will.
 ///
 /// # Examples
