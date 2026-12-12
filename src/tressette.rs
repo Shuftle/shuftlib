@@ -1084,7 +1084,7 @@ mod tests {
                 .legal_actions()
                 .first()
                 .context("the seat to act has a legal action")?;
-            events.extend(session.act(seat, action)?.public_only().cloned());
+            events.extend(session.act(seat, action)?.events().public_only().cloned());
         }
         Ok(events)
     }
@@ -1291,7 +1291,10 @@ mod tests {
 
         let update = session.resolve_chance(&mut rng)?;
         let second = first.next();
-        ensure!(update.public_only().collect::<Vec<_>>() == [&Event::HandDealt { dealer: second }]);
+        ensure!(
+            update.events().public_only().collect::<Vec<_>>()
+                == [&Event::HandDealt { dealer: second }]
+        );
         ensure!(to_act(&session)? == Some(second.next()));
         Ok(())
     }
@@ -1303,7 +1306,7 @@ mod tests {
         ensure!(to_act(&session)? == Some(Seat::West));
         let update = session.forfeit(Seat::South)?;
         ensure!(
-            update.public_only().collect::<Vec<_>>()
+            update.events().public_only().collect::<Vec<_>>()
                 == [
                     &Event::Forfeited { seat: Seat::South },
                     &Event::GameWon {
@@ -1663,6 +1666,7 @@ mod tests {
         update: &UpdateOf<Tressette>,
     ) -> Result<(), TestCaseError> {
         let cards: Vec<_> = update
+            .events()
             .public_only()
             .filter(|event| matches!(event, Event::CardPlayed { .. } | Event::Signalled { .. }))
             .collect();
@@ -1697,7 +1701,7 @@ mod tests {
             },
         };
         prop_assert_eq!(
-            update.public_only().collect::<Vec<_>>(),
+            update.events().public_only().collect::<Vec<_>>(),
             [&Event::Declared {
                 seat,
                 declaration: seen,
@@ -1824,12 +1828,12 @@ mod tests {
                 }
             }
             for seat in Seat::ALL {
-                for event in update.for_seat(seat) {
+                for event in update.events().for_seat(seat) {
                     self.trackers[seat].apply(Some(seat), event)?;
                 }
                 self.trackers[seat].check_matches(&session.observe(seat))?;
             }
-            for event in update.public_only() {
+            for event in update.events().public_only() {
                 self.spectator.apply(None, event)?;
             }
             self.spectator.check_matches(&session.spectate())?;

@@ -420,18 +420,6 @@ impl<S, E> Update<S, E> {
     }
 }
 
-impl<S: Eq, E> Update<S, E> {
-    /// Returns the game's events `seat` may receive, in order.
-    pub fn for_seat(&self, seat: S) -> impl Iterator<Item = &E> {
-        self.events.for_seat(seat)
-    }
-
-    /// Returns the game's events everyone may receive, in order.
-    pub fn public_only(&self) -> impl Iterator<Item = &E> {
-        self.events.public_only()
-    }
-}
-
 impl<S: Clone + Eq, E: Clone> Update<S, E> {
     /// Returns what `viewer` sees of this update: what to send to that seat,
     /// or to spectators. A seat gets the public events and its own, a
@@ -1168,7 +1156,10 @@ mod tests {
 
         let update = session.resolve_chance_with(4)?;
         ensure!(update.notice() == &Notice::Chance);
-        ensure!(update.for_seat(Seat::First).collect::<Vec<_>>() == [&Event::SecretIsEven(true)]);
+        ensure!(
+            update.events().for_seat(Seat::First).collect::<Vec<_>>()
+                == [&Event::SecretIsEven(true)]
+        );
         ensure!(session.log() == [Step::Chance(4)]);
         ensure!(session.resolve_chance_with(4) == Err(ChanceError::NotAwaitingChance));
         ensure!(
@@ -1197,7 +1188,10 @@ mod tests {
         let mut session = started(5)?;
         let update = session.forfeit(Seat::Second)?;
         ensure!(update.notice() == &Notice::Forfeit { seat: Seat::Second });
-        ensure!(update.public_only().collect::<Vec<_>>() == [&Event::Lost { seat: Seat::Second }]);
+        ensure!(
+            update.events().public_only().collect::<Vec<_>>()
+                == [&Event::Lost { seat: Seat::Second }]
+        );
         ensure!(session.status() == Status::Over(Seat::First));
         ensure!(session.log() == [Step::Chance(5), Step::Forfeit { seat: Seat::Second }]);
 
@@ -1282,7 +1276,7 @@ mod tests {
         // The second seat receives nothing from the chance step but its
         // notice.
         let [chance, ..] = &updates;
-        ensure!(chance.for_seat(Seat::Second).count() == 0);
+        ensure!(chance.events().for_seat(Seat::Second).count() == 0);
         Ok(())
     }
 
