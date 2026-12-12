@@ -133,7 +133,7 @@ impl<T: Card> Deck<T> {
     /// use shuftlib::cards::{deck::Deck, italian::ItalianCard};
     ///
     /// let mut deck = Deck::italian();
-    /// deck.shuffle(&mut rand::rng());
+    /// deck.shuffle(&mut shuftlib::rand::rng());
     /// assert_eq!(deck.len(), 40);
     /// ```
     pub fn shuffle(&mut self, rng: &mut impl Rng) {
@@ -153,7 +153,7 @@ impl<T: Card> Deck<T> {
     ///
     /// let mut deck = Deck::italian();
     /// let card = ItalianCard::new(ItalianRank::Ace, Suit::Coins);
-    /// deck.shuffle_card(card, &mut rand::rng());
+    /// deck.shuffle_card(card, &mut shuftlib::rand::rng());
     /// assert_eq!(deck.len(), 41);
     /// ```
     pub fn shuffle_card(&mut self, card: T, rng: &mut impl Rng) {

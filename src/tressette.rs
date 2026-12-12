@@ -19,7 +19,7 @@
 //!
 //! ```
 //! # use std::error::Error;
-//! use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
+//! use shuftlib::rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 //! use shuftlib::{
 //!     engine::{Observation, Session, Status},
 //!     tressette::{
@@ -29,7 +29,7 @@
 //!     },
 //! };
 //!
-//! // In a real game, the generator must be unpredictable, e.g. `rand::rng()`.
+//! // In a real game, the generator must be unpredictable, e.g. `shuftlib::rand::rng()`.
 //! let mut rng = StdRng::seed_from_u64(42);
 //! // Accusi on the first three tricks, told to everyone, and every signal allowed.
 //! let config = Config {
