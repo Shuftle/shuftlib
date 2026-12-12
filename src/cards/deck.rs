@@ -44,10 +44,7 @@ use crate::cards::{
 /// assert_eq!(deck.len(), 54);
 /// assert_eq!(deck.iter().filter(|c| matches!(c, FrenchWithJoker::Joker(_))).count(), 2);
 /// ```
-pub struct Deck<T>
-where
-    T: Card,
-{
+pub struct Deck<T> {
     cards: Vec<T>,
 }
 

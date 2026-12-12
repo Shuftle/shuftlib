@@ -512,7 +512,7 @@ pub enum Step<S, A, C> {
 
 /// Why [`Session::act`] rejected an action.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ActError<S: Debug, E> {
+pub enum ActError<S, E> {
     /// The game is waiting for a chance outcome, not for an action.
     #[error("the game is waiting for a chance outcome, not for an action")]
     AwaitingChance,
@@ -563,7 +563,7 @@ pub type ChanceResult<G> = Result<UpdateOf<G>, ChanceError<<G as Game>::Error>>;
 
 /// Why [`Session::forfeit`] failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ForfeitError<S: Debug> {
+pub enum ForfeitError<S> {
     /// The game is already over.
     #[error("the game is already over")]
     GameOver,
@@ -583,7 +583,7 @@ pub enum ForfeitError<S: Debug> {
 
 /// Why [`Session::replay`] failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ReplayError<S: Debug, E> {
+pub enum ReplayError<S, E> {
     /// A chance step was rejected.
     #[error("step {step}: {error}")]
     Chance {
