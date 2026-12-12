@@ -27,8 +27,8 @@
 //! - Every step returns an [`Update`]: a public [`Notice`] of what kind of
 //!   step it was, so that everyone can follow the game's progress even when
 //!   its content is private, and the game's [`Events`], each meant for
-//!   everyone or for a single seat. [`Update::visible_to`] keeps what one
-//!   seat, or the spectators, may receive.
+//!   everyone or for a single seat. [`Update::visible_to`] gives the
+//!   [`UpdateSeen`] to send to one seat, or to the spectators.
 //!
 //! A seat that reconnects gets the current state from [`Session::observe`],
 //! and the updates it missed from [`Session::updates_for`], starting from the
@@ -359,27 +359,13 @@ impl<S: Eq, E> Events<S, E> {
         self.reaching(Viewer::Spectator)
     }
 
-    /// Returns the events `viewer` may receive, in order.
+    /// Returns the events `viewer` may receive, in order. Every way of
+    /// reading events for a viewer goes through here.
     fn reaching(&self, viewer: Viewer<S>) -> impl Iterator<Item = &E> {
-        self.entries_reaching(viewer).map(|(_, event)| event)
-    }
-
-    /// Returns the events `viewer` may receive with their audiences, in
-    /// order. Every way of reading events for a viewer goes through here.
-    fn entries_reaching(&self, viewer: Viewer<S>) -> impl Iterator<Item = &(Audience<S>, E)> {
         self.events
             .iter()
             .filter(move |(audience, _)| audience.reaches(&viewer))
-    }
-}
-
-impl<S: Clone + Eq, E: Clone> Events<S, E> {
-    /// Returns only the events `viewer` may receive, in order: for a seat,
-    /// the public ones and its own; for a spectator, the public ones.
-    pub fn visible_to(&self, viewer: Viewer<S>) -> Self {
-        Self {
-            events: self.entries_reaching(viewer).cloned().collect(),
-        }
+            .map(|(_, event)| event)
     }
 }
 
@@ -447,19 +433,49 @@ impl<S: Eq, E> Update<S, E> {
 }
 
 impl<S: Clone + Eq, E: Clone> Update<S, E> {
-    /// Returns this update with only the events `viewer` may receive: what
-    /// to send to that seat, or to spectators.
-    pub fn visible_to(&self, viewer: Viewer<S>) -> Self {
-        Self {
+    /// Returns what `viewer` sees of this update: what to send to that seat,
+    /// or to spectators. A seat gets the public events and its own, a
+    /// spectator only the public ones, in order.
+    pub fn visible_to(&self, viewer: Viewer<S>) -> UpdateSeen<S, E> {
+        UpdateSeen {
             step: self.step,
             notice: self.notice.clone(),
-            events: self.events.visible_to(viewer),
+            events: self.events.reaching(viewer).cloned().collect(),
         }
     }
 }
 
 /// An [`Update`] of the game `G`.
 pub type UpdateOf<G> = Update<<G as Game>::Seat, <G as Game>::Event>;
+
+/// What one viewer sees of an [`Update`]: its position in the game, its
+/// public [`Notice`], and only the events that viewer may receive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateSeen<S, E> {
+    step: usize,
+    notice: Notice<S>,
+    events: Vec<E>,
+}
+
+impl<S, E> UpdateSeen<S, E> {
+    /// Returns the step's position in the game's history, from 0.
+    pub fn step(&self) -> usize {
+        self.step
+    }
+
+    /// Returns what kind of step it was.
+    pub fn notice(&self) -> &Notice<S> {
+        &self.notice
+    }
+
+    /// Returns the events the viewer may receive, in order.
+    pub fn events(&self) -> &[E] {
+        &self.events
+    }
+}
+
+/// An [`UpdateSeen`] of the game `G`.
+pub type UpdateSeenOf<G> = UpdateSeen<<G as Game>::Seat, <G as Game>::Event>;
 
 /// The seat taking a step, handed to [`Game::act`] and [`Game::forfeit`]
 /// by [`Session`].
@@ -819,7 +835,7 @@ impl<G: Game> Session<G> {
         self.log.len()
     }
 
-    /// Returns the updates of every step from `since` on, each as
+    /// Returns what `viewer` saw of every step from `since` on, each as
     /// [`visible_to`](Update::visible_to) `viewer` would give it: exactly
     /// what that seat, or a spectator, was sent. A seat that reconnects asks
     /// from the first step it missed, and one starting over asks from 0 to
@@ -836,7 +852,7 @@ impl<G: Game> Session<G> {
         &self,
         viewer: Viewer<G::Seat>,
         since: usize,
-    ) -> Result<Vec<UpdateOf<G>>, ReplayErrorOf<G>> {
+    ) -> Result<Vec<UpdateSeenOf<G>>, ReplayErrorOf<G>> {
         // A seat that's up to date needs nothing, and no replay.
         if since >= self.log.len() {
             return Ok(Vec::new());
@@ -1313,6 +1329,14 @@ mod tests {
         ]
     }
 
+    fn notice() -> impl Strategy<Value = Notice<u8>> {
+        prop_oneof![
+            Just(Notice::Chance),
+            any::<u8>().prop_map(|seat| Notice::Acted { seat }),
+            any::<u8>().prop_map(|seat| Notice::Forfeit { seat }),
+        ]
+    }
+
     proptest! {
         #[test]
         fn replay_reproduces_the_game_from_its_log_alone(below in 1u8..20, seed: u64) {
@@ -1342,6 +1366,24 @@ mod tests {
             }
         }
 
+        /// A viewer reconnecting from `since` gets the steps from `since` on,
+        /// in order, each numbered by its place in the game.
+        #[test]
+        fn reconnecting_gives_the_missed_steps_in_order(
+            below in 1u8..20,
+            seed: u64,
+            viewer in viewer(),
+            since in 0usize..40,
+        ) {
+            let (session, sent) = random_game(below, seed)?;
+            let steps: Vec<usize> = session
+                .updates_for(viewer, since)?
+                .iter()
+                .map(UpdateSeen::step)
+                .collect();
+            prop_assert_eq!(steps, (since..sent.len()).collect::<Vec<_>>());
+        }
+
         #[test]
         fn waiting_keeps_each_seat_once_in_order_of_first_appearance(
             seats in vec(0u8..8, 0..20),
@@ -1367,6 +1409,8 @@ mod tests {
         /// public ones, each in its original place in the order.
         #[test]
         fn events_are_visible_to_their_audience(
+            step: usize,
+            notice in notice(),
             events in vec((option::of(0u8..4), any::<u16>()), 0..20),
             seat in 0u8..4,
         ) {
@@ -1377,21 +1421,18 @@ mod tests {
                     None => all.public(event),
                 }
             }
-            let kept = |viewer: Viewer<u8>| -> Vec<(Audience<u8>, u16)> {
-                all.visible_to(viewer)
-                    .iter()
-                    .map(|(audience, &event)| (*audience, event))
-                    .collect()
-            };
-            let expected = |include_own: bool| -> Vec<(Audience<u8>, u16)> {
-                events
+            let update = Update { step, notice, events: all };
+            let expected = |include_own: bool| UpdateSeen {
+                step,
+                notice,
+                events: events
                     .iter()
                     .filter(|(only, _)| only.is_none() || (include_own && *only == Some(seat)))
-                    .map(|&(only, event)| (only.map_or(Audience::Everyone, Audience::Only), event))
-                    .collect()
+                    .map(|&(_, event)| event)
+                    .collect(),
             };
-            prop_assert_eq!(kept(Viewer::Seat(seat)), expected(true));
-            prop_assert_eq!(kept(Viewer::Spectator), expected(false));
+            prop_assert_eq!(update.visible_to(Viewer::Seat(seat)), expected(true));
+            prop_assert_eq!(update.visible_to(Viewer::Spectator), expected(false));
         }
     }
 

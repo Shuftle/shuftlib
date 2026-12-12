@@ -27,16 +27,15 @@ fn a_deal_made_with_real_cards_can_be_entered() -> anyhow::Result<()> {
 
     // A seat that reconnects gets back the deal, and the cards it was dealt.
     let updates = session.updates_for(Viewer::Seat(Seat::West), 0)?;
-    let received: Vec<_> = updates
+    let received = updates
         .first()
         .context("the log replays the deal")?
-        .for_seat(Seat::West)
-        .collect();
+        .events();
     ensure!(
         received
             == [
-                &Event::HandDealt { dealer: Seat::East },
-                &Event::CardsReceived {
+                Event::HandDealt { dealer: Seat::East },
+                Event::CardsReceived {
                     cards: suit(Suit::Clubs)
                 },
             ]
