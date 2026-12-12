@@ -15,4 +15,4 @@ pub mod deck;
 ///
 /// This trait ensures cards can be displayed, compared, and used in collections.
 /// Implementations must provide equality based on card identity (e.g., rank and suit).
-pub trait Card: Display + Default + Sized + Debug + Copy + Eq + PartialEq {}
+pub trait Card: Display + Default + Debug + Copy + Eq {}

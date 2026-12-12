@@ -146,8 +146,8 @@ impl Signals {
     }
 
     /// Returns whether no signal is allowed: the game is played without them.
-    pub fn is_muto(self) -> bool {
-        self == Self::default()
+    pub fn is_muto(&self) -> bool {
+        *self == Self::default()
     }
 }
 

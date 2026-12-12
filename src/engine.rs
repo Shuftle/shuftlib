@@ -10,7 +10,7 @@
 //! [`Turn`] that only it can create. Chance outcomes are ordinary values:
 //! the host either has the game sample one from a random number generator
 //! ([`Session::resolve_chance`]), or supplies a specific one
-//! ([`Session::resolve_chance_with`]), e.g. to replay a deal dealt with real
+//! ([`Session::apply_chance`]), e.g. to replay a deal dealt with real
 //! cards. Either way, the outcome is recorded, so a game is fully determined
 //! by its [config](Game::Config) and its [`Step`]s, which is what makes
 //! [`Session::replay`] possible.
@@ -27,8 +27,8 @@
 //! - Every step returns an [`Update`]: a public [`Notice`] of what kind of
 //!   step it was, so that everyone can follow the game's progress even when
 //!   its content is private, and the game's [`Events`], each meant for
-//!   everyone or for a single seat. [`Update::visible_to`] keeps what one
-//!   seat, or the spectators, may receive.
+//!   everyone or for a single seat. [`Update::visible_to`] gives the
+//!   [`UpdateSeen`] to send to one seat, or to the spectators.
 //!
 //! A seat that reconnects gets the current state from [`Session::observe`],
 //! and the updates it missed from [`Session::updates_for`], starting from the
@@ -76,9 +76,9 @@ pub trait Game: Sized {
     /// Why an action or a chance outcome breaks the rules.
     type Error: std::error::Error;
 
-    /// Returns every seat at the table, in a fixed order. They stay the same
-    /// for the whole game.
-    fn seats(&self) -> &[Self::Seat];
+    /// Returns every seat at the table for `config`, in a fixed order. They
+    /// stay the same for the whole game.
+    fn seats(config: &Self::Config) -> &[Self::Seat];
 
     /// Creates a game, before any chance outcome or action.
     fn new(config: &Self::Config) -> Self;
@@ -308,7 +308,7 @@ impl<S: Eq> Audience<S> {
 
 /// The events a game produced for one step, in order, each with its
 /// [`Audience`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Events<S, E> {
     events: Vec<(Audience<S>, E)>,
 }
@@ -359,27 +359,13 @@ impl<S: Eq, E> Events<S, E> {
         self.reaching(Viewer::Spectator)
     }
 
-    /// Returns the events `viewer` may receive, in order.
+    /// Returns the events `viewer` may receive, in order. Every way of
+    /// reading events for a viewer goes through here.
     fn reaching(&self, viewer: Viewer<S>) -> impl Iterator<Item = &E> {
-        self.entries_reaching(viewer).map(|(_, event)| event)
-    }
-
-    /// Returns the events `viewer` may receive with their audiences, in
-    /// order. Every way of reading events for a viewer goes through here.
-    fn entries_reaching(&self, viewer: Viewer<S>) -> impl Iterator<Item = &(Audience<S>, E)> {
         self.events
             .iter()
             .filter(move |(audience, _)| audience.reaches(&viewer))
-    }
-}
-
-impl<S: Clone + Eq, E: Clone> Events<S, E> {
-    /// Returns only the events `viewer` may receive, in order: for a seat,
-    /// the public ones and its own; for a spectator, the public ones.
-    pub fn visible_to(&self, viewer: Viewer<S>) -> Self {
-        Self {
-            events: self.entries_reaching(viewer).cloned().collect(),
-        }
+            .map(|(_, event)| event)
     }
 }
 
@@ -402,7 +388,7 @@ pub enum Notice<S> {
         seat: S,
     },
     /// `seat` forfeited.
-    Forfeit {
+    Forfeited {
         /// The seat that forfeited.
         seat: S,
     },
@@ -410,7 +396,7 @@ pub enum Notice<S> {
 
 /// What one step did: its position in the game, its public [`Notice`], and
 /// the game's [`Events`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Update<S, E> {
     step: usize,
     notice: Notice<S>,
@@ -434,26 +420,15 @@ impl<S, E> Update<S, E> {
     }
 }
 
-impl<S: Eq, E> Update<S, E> {
-    /// Returns the game's events `seat` may receive, in order.
-    pub fn for_seat(&self, seat: S) -> impl Iterator<Item = &E> {
-        self.events.for_seat(seat)
-    }
-
-    /// Returns the game's events everyone may receive, in order.
-    pub fn public_only(&self) -> impl Iterator<Item = &E> {
-        self.events.public_only()
-    }
-}
-
 impl<S: Clone + Eq, E: Clone> Update<S, E> {
-    /// Returns this update with only the events `viewer` may receive: what
-    /// to send to that seat, or to spectators.
-    pub fn visible_to(&self, viewer: Viewer<S>) -> Self {
-        Self {
+    /// Returns what `viewer` sees of this update: what to send to that seat,
+    /// or to spectators. A seat gets the public events and its own, a
+    /// spectator only the public ones, in order.
+    pub fn visible_to(&self, viewer: Viewer<S>) -> UpdateSeen<S, E> {
+        UpdateSeen {
             step: self.step,
             notice: self.notice.clone(),
-            events: self.events.visible_to(viewer),
+            events: self.events.reaching(viewer).cloned().collect(),
         }
     }
 }
@@ -461,9 +436,38 @@ impl<S: Clone + Eq, E: Clone> Update<S, E> {
 /// An [`Update`] of the game `G`.
 pub type UpdateOf<G> = Update<<G as Game>::Seat, <G as Game>::Event>;
 
+/// What one viewer sees of an [`Update`]: its position in the game, its
+/// public [`Notice`], and only the events that viewer may receive.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UpdateSeen<S, E> {
+    step: usize,
+    notice: Notice<S>,
+    events: Vec<E>,
+}
+
+impl<S, E> UpdateSeen<S, E> {
+    /// Returns the step's position in the game's history, from 0.
+    pub fn step(&self) -> usize {
+        self.step
+    }
+
+    /// Returns what kind of step it was.
+    pub fn notice(&self) -> &Notice<S> {
+        &self.notice
+    }
+
+    /// Returns the events the viewer may receive, in order.
+    pub fn events(&self) -> &[E] {
+        &self.events
+    }
+}
+
+/// An [`UpdateSeen`] of the game `G`.
+pub type UpdateSeenOf<G> = UpdateSeen<<G as Game>::Seat, <G as Game>::Event>;
+
 /// The seat taking a step, handed to [`Game::act`] and [`Game::forfeit`]
 /// by [`Session`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Turn<S> {
     seat: S,
 }
@@ -476,7 +480,7 @@ impl<S: Copy> Turn<S> {
 }
 
 /// One step of a game's history.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Step<S, A, C> {
     /// A chance outcome was applied.
     Chance(C),
@@ -495,8 +499,8 @@ pub enum Step<S, A, C> {
 }
 
 /// Why [`Session::act`] rejected an action.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ActError<S: Debug, E> {
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum ActError<S, E> {
     /// The game is waiting for a chance outcome, not for an action.
     #[error("the game is waiting for a chance outcome, not for an action")]
     AwaitingChance,
@@ -524,9 +528,9 @@ pub enum ActError<S: Debug, E> {
 /// rejected.
 pub type ActResult<G> = Result<UpdateOf<G>, ActError<<G as Game>::Seat, <G as Game>::Error>>;
 
-/// Why [`Session::resolve_chance`] or [`Session::resolve_chance_with`]
+/// Why [`Session::resolve_chance`] or [`Session::apply_chance`]
 /// failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum ChanceError<E> {
     /// The game isn't waiting for a chance outcome.
     #[error("the game is not waiting for a chance outcome")]
@@ -541,13 +545,13 @@ pub enum ChanceError<E> {
     Illegal(E),
 }
 
-/// What [`Session::resolve_chance`] and [`Session::resolve_chance_with`]
+/// What [`Session::resolve_chance`] and [`Session::apply_chance`]
 /// return: the step's update, or why it failed.
 pub type ChanceResult<G> = Result<UpdateOf<G>, ChanceError<<G as Game>::Error>>;
 
 /// Why [`Session::forfeit`] failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ForfeitError<S: Debug> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum ForfeitError<S> {
     /// The game is already over.
     #[error("the game is already over")]
     GameOver,
@@ -566,8 +570,8 @@ pub enum ForfeitError<S: Debug> {
 }
 
 /// Why [`Session::replay`] failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ReplayError<S: Debug, E> {
+#[derive(Debug, Clone, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum ReplayError<S, E> {
     /// A chance step was rejected.
     #[error("step {step}: {error}")]
     Chance {
@@ -658,7 +662,7 @@ impl<G: Game> Session<G> {
     fn apply(&mut self, step: usize, entry: StepOf<G>) -> Result<UpdateOf<G>, ReplayErrorOf<G>> {
         match entry {
             Step::Chance(outcome) => self
-                .resolve_chance_with(outcome)
+                .apply_chance(outcome)
                 .map_err(|error| ReplayError::Chance { step, error }),
             Step::Act { seat, action } => self
                 .act(seat, action)
@@ -716,7 +720,7 @@ impl<G: Game> Session<G> {
             .game
             .sample_chance(rng)
             .ok_or(ChanceError::NothingSampled)?;
-        self.apply_chance(outcome)
+        self.apply_awaited_chance(outcome)
     }
 
     /// Applies `outcome` to the chance step the game is waiting for, e.g. a
@@ -726,16 +730,16 @@ impl<G: Game> Session<G> {
     ///
     /// Returns an error, leaving the game unchanged, if the game isn't
     /// waiting for a chance outcome or if `outcome` isn't possible.
-    pub fn resolve_chance_with(&mut self, outcome: G::Chance) -> ChanceResult<G> {
+    pub fn apply_chance(&mut self, outcome: G::Chance) -> ChanceResult<G> {
         if !matches!(self.game.status(), Status::Chance) {
             return Err(ChanceError::NotAwaitingChance);
         }
-        self.apply_chance(outcome)
+        self.apply_awaited_chance(outcome)
     }
 
     /// Applies `outcome` to the chance step the game is known to be waiting
     /// for.
-    fn apply_chance(&mut self, outcome: G::Chance) -> ChanceResult<G> {
+    fn apply_awaited_chance(&mut self, outcome: G::Chance) -> ChanceResult<G> {
         let events = self
             .game
             .apply_chance(outcome.clone())
@@ -764,7 +768,7 @@ impl<G: Game> Session<G> {
         }
         let events = self.game.forfeit(Turn { seat });
         self.forfeited.push(seat);
-        Ok(self.record(Step::Forfeit { seat }, Notice::Forfeit { seat }, events))
+        Ok(self.record(Step::Forfeit { seat }, Notice::Forfeited { seat }, events))
     }
 
     fn record(
@@ -794,7 +798,7 @@ impl<G: Game> Session<G> {
 
     /// Returns every seat of the game, in a fixed order.
     pub fn seats(&self) -> &[G::Seat] {
-        self.game.seats()
+        G::seats(&self.config)
     }
 
     /// Returns the config the game was created with.
@@ -819,7 +823,7 @@ impl<G: Game> Session<G> {
         self.log.len()
     }
 
-    /// Returns the updates of every step from `since` on, each as
+    /// Returns what `viewer` saw of every step from `since` on, each as
     /// [`visible_to`](Update::visible_to) `viewer` would give it: exactly
     /// what that seat, or a spectator, was sent. A seat that reconnects asks
     /// from the first step it missed, and one starting over asks from 0 to
@@ -836,7 +840,7 @@ impl<G: Game> Session<G> {
         &self,
         viewer: Viewer<G::Seat>,
         since: usize,
-    ) -> Result<Vec<UpdateOf<G>>, ReplayErrorOf<G>> {
+    ) -> Result<Vec<UpdateSeenOf<G>>, ReplayErrorOf<G>> {
         // A seat that's up to date needs nothing, and no replay.
         if since >= self.log.len() {
             return Ok(Vec::new());
@@ -963,7 +967,7 @@ mod tests {
         type Outcome = Seat;
         type Error = Error;
 
-        fn seats(&self) -> &[Seat] {
+        fn seats(_below: &u8) -> &[Seat] {
             &[Seat::First, Seat::Second]
         }
 
@@ -1048,11 +1052,11 @@ mod tests {
         type Outcome = Seat;
         type Error = Error;
 
-        fn seats(&self) -> &[Seat] {
-            if self.0.below == 0 {
+        fn seats(below: &u8) -> &[Seat] {
+            if *below == 0 {
                 return &[];
             }
-            self.0.seats()
+            Guessing::seats(below)
         }
 
         fn new(below: &u8) -> Self {
@@ -1106,7 +1110,7 @@ mod tests {
 
     fn started(secret: u8) -> anyhow::Result<Session<Guessing>> {
         let mut session = Session::<Guessing>::new(10);
-        session.resolve_chance_with(secret)?;
+        session.apply_chance(secret)?;
         Ok(session)
     }
 
@@ -1147,14 +1151,17 @@ mod tests {
     fn chance_outcomes_can_be_forced_and_are_checked() -> anyhow::Result<()> {
         let mut session = Session::<Guessing>::new(10);
         let before = session.clone();
-        ensure!(session.resolve_chance_with(10) == Err(ChanceError::Illegal(Error::OutOfRange)));
+        ensure!(session.apply_chance(10) == Err(ChanceError::Illegal(Error::OutOfRange)));
         ensure!(session == before);
 
-        let update = session.resolve_chance_with(4)?;
+        let update = session.apply_chance(4)?;
         ensure!(update.notice() == &Notice::Chance);
-        ensure!(update.for_seat(Seat::First).collect::<Vec<_>>() == [&Event::SecretIsEven(true)]);
+        ensure!(
+            update.events().for_seat(Seat::First).collect::<Vec<_>>()
+                == [&Event::SecretIsEven(true)]
+        );
         ensure!(session.log() == [Step::Chance(4)]);
-        ensure!(session.resolve_chance_with(4) == Err(ChanceError::NotAwaitingChance));
+        ensure!(session.apply_chance(4) == Err(ChanceError::NotAwaitingChance));
         ensure!(
             session.resolve_chance(&mut StdRng::seed_from_u64(1))
                 == Err(ChanceError::NotAwaitingChance)
@@ -1180,8 +1187,11 @@ mod tests {
         // Even a seat the game isn't waiting on.
         let mut session = started(5)?;
         let update = session.forfeit(Seat::Second)?;
-        ensure!(update.notice() == &Notice::Forfeit { seat: Seat::Second });
-        ensure!(update.public_only().collect::<Vec<_>>() == [&Event::Lost { seat: Seat::Second }]);
+        ensure!(update.notice() == &Notice::Forfeited { seat: Seat::Second });
+        ensure!(
+            update.events().public_only().collect::<Vec<_>>()
+                == [&Event::Lost { seat: Seat::Second }]
+        );
         ensure!(session.status() == Status::Over(Seat::First));
         ensure!(session.log() == [Step::Chance(5), Step::Forfeit { seat: Seat::Second }]);
 
@@ -1213,7 +1223,7 @@ mod tests {
         // gets its turn.
         let mut session = Session::<Faulty>::new(1);
         session.forfeit(Seat::First)?;
-        session.resolve_chance_with(0)?;
+        session.apply_chance(0)?;
         ensure!(session.status().to_act() == [Seat::First]);
         let before = session.clone();
         ensure!(
@@ -1249,7 +1259,7 @@ mod tests {
     fn every_update_carries_its_step_and_a_public_notice() -> anyhow::Result<()> {
         let mut session = Session::<Guessing>::new(10);
         let updates = [
-            session.resolve_chance_with(3)?,
+            session.apply_chance(3)?,
             session.act(Seat::First, Action::Guess(0))?,
             session.forfeit(Seat::Second)?,
         ];
@@ -1259,14 +1269,14 @@ mod tests {
                 == [
                     Notice::Chance,
                     Notice::Acted { seat: Seat::First },
-                    Notice::Forfeit { seat: Seat::Second },
+                    Notice::Forfeited { seat: Seat::Second },
                 ]
         );
         ensure!(session.steps() == 3);
         // The second seat receives nothing from the chance step but its
         // notice.
         let [chance, ..] = &updates;
-        ensure!(chance.for_seat(Seat::Second).count() == 0);
+        ensure!(chance.events().for_seat(Seat::Second).count() == 0);
         Ok(())
     }
 
@@ -1313,6 +1323,14 @@ mod tests {
         ]
     }
 
+    fn notice() -> impl Strategy<Value = Notice<u8>> {
+        prop_oneof![
+            Just(Notice::Chance),
+            any::<u8>().prop_map(|seat| Notice::Acted { seat }),
+            any::<u8>().prop_map(|seat| Notice::Forfeited { seat }),
+        ]
+    }
+
     proptest! {
         #[test]
         fn replay_reproduces_the_game_from_its_log_alone(below in 1u8..20, seed: u64) {
@@ -1342,6 +1360,24 @@ mod tests {
             }
         }
 
+        /// A viewer reconnecting from `since` gets the steps from `since` on,
+        /// in order, each numbered by its place in the game.
+        #[test]
+        fn reconnecting_gives_the_missed_steps_in_order(
+            below in 1u8..20,
+            seed: u64,
+            viewer in viewer(),
+            since in 0usize..40,
+        ) {
+            let (session, sent) = random_game(below, seed)?;
+            let steps: Vec<usize> = session
+                .updates_for(viewer, since)?
+                .iter()
+                .map(UpdateSeen::step)
+                .collect();
+            prop_assert_eq!(steps, (since..sent.len()).collect::<Vec<_>>());
+        }
+
         #[test]
         fn waiting_keeps_each_seat_once_in_order_of_first_appearance(
             seats in vec(0u8..8, 0..20),
@@ -1367,6 +1403,8 @@ mod tests {
         /// public ones, each in its original place in the order.
         #[test]
         fn events_are_visible_to_their_audience(
+            step: usize,
+            notice in notice(),
             events in vec((option::of(0u8..4), any::<u16>()), 0..20),
             seat in 0u8..4,
         ) {
@@ -1377,21 +1415,18 @@ mod tests {
                     None => all.public(event),
                 }
             }
-            let kept = |viewer: Viewer<u8>| -> Vec<(Audience<u8>, u16)> {
-                all.visible_to(viewer)
-                    .iter()
-                    .map(|(audience, &event)| (*audience, event))
-                    .collect()
-            };
-            let expected = |include_own: bool| -> Vec<(Audience<u8>, u16)> {
-                events
+            let update = Update { step, notice, events: all };
+            let expected = |include_own: bool| UpdateSeen {
+                step,
+                notice,
+                events: events
                     .iter()
                     .filter(|(only, _)| only.is_none() || (include_own && *only == Some(seat)))
-                    .map(|&(only, event)| (only.map_or(Audience::Everyone, Audience::Only), event))
-                    .collect()
+                    .map(|&(_, event)| event)
+                    .collect(),
             };
-            prop_assert_eq!(kept(Viewer::Seat(seat)), expected(true));
-            prop_assert_eq!(kept(Viewer::Spectator), expected(false));
+            prop_assert_eq!(update.visible_to(Viewer::Seat(seat)), expected(true));
+            prop_assert_eq!(update.visible_to(Viewer::Spectator), expected(false));
         }
     }
 

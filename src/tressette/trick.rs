@@ -68,7 +68,7 @@ impl Trick {
 
     /// Returns each card played so far with the seat that played it, in play
     /// order.
-    pub fn plays(&self) -> impl Iterator<Item = (Seat, TressetteCard)> + '_ {
+    pub fn plays(&self) -> impl Iterator<Item = (Seat, TressetteCard)> + use<> {
         plays(self.leader, self.played())
     }
 
@@ -88,8 +88,8 @@ impl Trick {
     }
 
     /// Returns the cards played so far, in play order.
-    fn played(&self) -> impl Iterator<Item = TressetteCard> + '_ {
-        self.cards.iter().map_while(|&card| card)
+    fn played(&self) -> impl Iterator<Item = TressetteCard> + use<> {
+        self.cards.into_iter().map_while(|card| card)
     }
 
     /// Plays `play` for [`next_to_play`](Self::next_to_play). If that
@@ -171,6 +171,18 @@ fn plays<I: IntoIterator<Item = TressetteCard>>(
         .into_iter()
         .enumerate()
         .map(move |(turn, card)| (leader.after(turn), card))
+}
+
+/// Returns the cards of `hand` its seat may play on `trick`.
+pub(super) fn playable(hand: &[TressetteCard], trick: &Trick) -> Vec<TressetteCard> {
+    hand.iter()
+        .copied()
+        .filter(|&card| {
+            Held::new(card, hand)
+                .and_then(|held| held.follow(trick))
+                .is_ok()
+        })
+        .collect()
 }
 
 /// A card a seat holds, with the hand it's in.

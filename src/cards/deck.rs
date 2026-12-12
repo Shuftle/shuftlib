@@ -13,7 +13,7 @@ use crate::cards::{
     italian::{ItalianCard, ItalianRank},
 };
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Hash)]
 /// Represents a deck of cards. Cards can be added or removed at will.
 ///
 /// # Examples
@@ -44,10 +44,7 @@ use crate::cards::{
 /// assert_eq!(deck.len(), 54);
 /// assert_eq!(deck.iter().filter(|c| matches!(c, FrenchWithJoker::Joker(_))).count(), 2);
 /// ```
-pub struct Deck<T>
-where
-    T: Card,
-{
+pub struct Deck<T> {
     cards: Vec<T>,
 }
 
@@ -136,7 +133,7 @@ impl<T: Card> Deck<T> {
     /// use shuftlib::cards::{deck::Deck, italian::ItalianCard};
     ///
     /// let mut deck = Deck::italian();
-    /// deck.shuffle(&mut rand::rng());
+    /// deck.shuffle(&mut shuftlib::rand::rng());
     /// assert_eq!(deck.len(), 40);
     /// ```
     pub fn shuffle(&mut self, rng: &mut impl Rng) {
@@ -156,7 +153,7 @@ impl<T: Card> Deck<T> {
     ///
     /// let mut deck = Deck::italian();
     /// let card = ItalianCard::new(ItalianRank::Ace, Suit::Coins);
-    /// deck.shuffle_card(card, &mut rand::rng());
+    /// deck.shuffle_card(card, &mut shuftlib::rand::rng());
     /// assert_eq!(deck.len(), 41);
     /// ```
     pub fn shuffle_card(&mut self, card: T, rng: &mut impl Rng) {
@@ -215,15 +212,9 @@ impl<T: Card> Deck<T> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn draw_n(&mut self, n: usize) -> Option<impl Iterator<Item = T>> {
-        if self.cards.len() < n {
-            None
-        } else {
-            let mut drawn = Vec::with_capacity(n);
-            for _ in 0..n {
-                drawn.push(self.cards.pop()?);
-            }
-            Some(drawn.into_iter())
-        }
+        let rest = self.cards.len().checked_sub(n)?;
+        // The top of the deck is its last card, so it's drawn first.
+        Some(self.cards.split_off(rest).into_iter().rev())
     }
 
     /// Creates a new empty deck.
@@ -433,6 +424,24 @@ mod tests {
             deck.push(card);
             prop_assert_eq!(deck.draw(), Some(card));
             prop_assert_eq!(deck.len(), below);
+        }
+
+        /// Drawing `n` cards at once gives the same cards, in the same order,
+        /// and leaves the same deck as drawing them one by one.
+        #[test]
+        fn draw_n_draws_like_repeated_draws(
+            mut deck in deck_strategy(0..41),
+            n in any::<prop::sample::Index>(),
+        ) {
+            let n = n.index(deck.len() + 1);
+            let mut one_by_one = deck.clone();
+            let expected: Vec<_> = (0..n).map_while(|_| one_by_one.draw()).collect();
+            let drawn: Vec<_> = deck
+                .draw_n(n)
+                .ok_or_else(|| TestCaseError::fail("the deck holds n cards"))?
+                .collect();
+            prop_assert_eq!(drawn, expected);
+            prop_assert_eq!(deck, one_by_one);
         }
 
         /// The card goes into the deck once, and, for decks of two cards or

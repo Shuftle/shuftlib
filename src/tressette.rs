@@ -3,15 +3,16 @@
 //! - Each seat must follow the led suit if it can; the strongest card of that
 //!   suit takes the trick. From strongest: Three, Two, Ace, King, Knight, Jack,
 //!   then Seven down to Four.
-//! - A hand is worth eleven points: a point per three thirds taken (see
-//!   [`TressetteCard::thirds`]), and one for the last trick.
+//! - Cards are worth thirds of a point (see [`TressetteCard::thirds`]). A team
+//!   scores a point for every three thirds it took, and one for the last
+//!   trick: eleven points a hand.
 //! - A team wins with at least [`SCORE_TO_WIN`] points and more than the other.
-//! - Accusi ([`declaration`]) are declared on the seat's turn, before it plays,
-//!   and count only for a team that scored from its tricks, the last one
-//!   included.
+//! - Declarations (accusi, see [`declaration`]) are made on the seat's turn,
+//!   before it plays, and count only for a team that scored from its tricks,
+//!   the last one included.
 //! - Signals ([`signal`]) are given only with a lead.
-//! - When accusi may be made, what others learn from them, and which signals
-//!   are allowed are set by the [`Config`].
+//! - When declarations may be made, what others learn from them, and which
+//!   signals are allowed are set by the [`Config`].
 //! - A seat that [forfeits](crate::engine::Session::forfeit) loses the game for
 //!   its team.
 //!
@@ -19,9 +20,9 @@
 //!
 //! ```
 //! # use std::error::Error;
-//! use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 //! use shuftlib::{
 //!     engine::{Observation, Session, Status},
+//!     rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom},
 //!     tressette::{
 //!         Config, Tressette,
 //!         declaration::{Declarations, Visibility, Window},
@@ -29,7 +30,7 @@
 //!     },
 //! };
 //!
-//! // In a real game, the generator must be unpredictable, e.g. `rand::rng()`.
+//! // In a real game, the generator must be unpredictable, e.g. `shuftlib::rand::rng()`.
 //! let mut rng = StdRng::seed_from_u64(42);
 //! // Accusi on the first three tricks, told to everyone, and every signal allowed.
 //! let config = Config {
@@ -270,6 +271,65 @@ impl Hand {
         }
     }
 
+    /// Makes `declaration` for `seat` under `rules`, or returns why it can't
+    /// be made, leaving the hand unchanged.
+    fn declare(
+        &mut self,
+        seat: Seat,
+        declaration: Declaration,
+        rules: declaration::Declarations,
+        events: &mut Events<Seat, Event>,
+    ) -> Result<(), Error> {
+        let made = declaration::declare(declaration, &self.declaration_context(rules, seat))?;
+        self.declared[seat].push(made);
+        events.public(Event::Declared {
+            seat,
+            declaration: made.seen(rules.visibility),
+        });
+        Ok(())
+    }
+
+    /// Plays `card` for `seat`, leading with `signal` if it's set, under the
+    /// signal `rules`, or returns why it can't be played, leaving the hand
+    /// unchanged. Once the hand's last card is played, returns what each team
+    /// scores for it.
+    fn play(
+        &mut self,
+        seat: Seat,
+        card: TressetteCard,
+        signal: Option<Signal>,
+        rules: signal::Signals,
+        events: &mut Events<Seat, Event>,
+    ) -> Result<Option<PerTeam<u8>>, Error> {
+        let leading = self.trick.led_suit().is_none();
+        let held = Held::new(card, &self.cards[seat])?;
+        let completed = match signal {
+            Some(signal) => {
+                let context = self.signal_context(rules, seat);
+                self.trick.lead(held, signal, &context)?;
+                None
+            }
+            None => self.trick.follow(held)?,
+        };
+        if leading {
+            self.led[card.suit()] = true;
+        }
+        self.cards[seat].retain(|&held| held != card);
+        events.public(Event::CardPlayed { seat, card });
+        if let Some(signal) = signal {
+            self.signalled[seat][card.suit()] = true;
+            events.public(Event::Signalled { seat, signal });
+        }
+        let Some(trick) = completed else {
+            return Ok(None);
+        };
+        self.taken[trick.taker().team()].extend(trick.cards());
+        self.last_trick = Some(trick);
+        events.public(Event::TrickTaken { trick });
+        let over = Seat::ALL.iter().all(|&seat| self.cards[seat].is_empty());
+        Ok(over.then(|| self.points(trick.taker())))
+    }
+
     /// Returns the 1-based number of the trick being played.
     fn current_trick(&self) -> usize {
         let taken: usize = Team::ALL.iter().map(|&team| self.taken[team].len()).sum();
@@ -374,7 +434,7 @@ pub enum Event {
 }
 
 /// Why an action or a deal breaks the rules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum Error {
     /// No hand is being played. [`Session`](crate::engine::Session) only
     /// lets seats act during a hand, so it never returns this.
@@ -452,6 +512,7 @@ pub struct View {
     score: PerTeam<u8>,
     dealer: Option<Seat>,
     declared: PerSeat<Vec<DeclarationSeen>>,
+    legal_cards: Vec<TressetteCard>,
     declarable: Vec<Declaration>,
     leads: Vec<(TressetteCard, Signal)>,
 }
@@ -509,20 +570,8 @@ impl View {
 
     /// Returns the cards the observing seat may play. Empty when it's not
     /// that seat's turn, and for a spectator.
-    pub fn legal_cards(&self) -> Vec<TressetteCard> {
-        match (&self.trick, self.viewer.seat()) {
-            (Some(trick), Some(seat)) if self.status.to_act().contains(&seat) => self
-                .hand
-                .iter()
-                .copied()
-                .filter(|&card| {
-                    Held::new(card, &self.hand)
-                        .and_then(|held| held.follow(trick))
-                        .is_ok()
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
+    pub fn legal_cards(&self) -> &[TressetteCard] {
+        &self.legal_cards
     }
 
     /// Returns the declarations the observing seat may make now. Empty when
@@ -551,8 +600,9 @@ impl Observation for View {
     }
 
     fn legal_actions(&self) -> Vec<Action> {
-        self.legal_cards()
-            .into_iter()
+        self.legal_cards
+            .iter()
+            .copied()
             .map(Action::Play)
             .chain(self.declarable.iter().copied().map(Action::Declare))
             .chain(
@@ -615,7 +665,7 @@ impl Game for Tressette {
     type Outcome = Outcome;
     type Error = Error;
 
-    fn seats(&self) -> &[Seat] {
+    fn seats(_config: &Config) -> &[Seat] {
         &Seat::ALL
     }
 
@@ -641,50 +691,19 @@ impl Game for Tressette {
             return Err(Error::NoHandInProgress);
         };
         let seat = turn.seat();
-        let (card, signal) = match action {
-            Action::Play(card) => (card, None),
+        let mut events = Events::new();
+        let points = match action {
             Action::Declare(declaration) => {
-                let rules = self.config.declarations;
-                let made =
-                    declaration::declare(declaration, &hand.declaration_context(rules, seat))?;
-                hand.declared[seat].push(made);
-                let mut events = Events::new();
-                events.public(Event::Declared {
-                    seat,
-                    declaration: made.seen(rules.visibility),
-                });
-                return Ok(events);
-            }
-            Action::Lead { card, signal } => (card, Some(signal)),
-        };
-        let leading = hand.trick.led_suit().is_none();
-        let held = Held::new(card, &hand.cards[seat])?;
-        let completed = match signal {
-            Some(signal) => {
-                let context = hand.signal_context(self.config.signals, seat);
-                hand.trick.lead(held, signal, &context)?;
+                hand.declare(seat, declaration, self.config.declarations, &mut events)?;
                 None
             }
-            None => hand.trick.follow(held)?,
-        };
-        if leading {
-            hand.led[card.suit()] = true;
-        }
-        hand.cards[seat].retain(|&held| held != card);
-        let mut events = Events::new();
-        events.public(Event::CardPlayed { seat, card });
-        if let Some(signal) = signal {
-            hand.signalled[seat][card.suit()] = true;
-            events.public(Event::Signalled { seat, signal });
-        }
-        if let Some(trick) = completed {
-            hand.taken[trick.taker().team()].extend(trick.cards());
-            hand.last_trick = Some(trick);
-            events.public(Event::TrickTaken { trick });
-            if Seat::ALL.iter().all(|&seat| hand.cards[seat].is_empty()) {
-                let points = hand.points(trick.taker());
-                self.score_hand(points, &mut events);
+            Action::Play(card) => hand.play(seat, card, None, self.config.signals, &mut events)?,
+            Action::Lead { card, signal } => {
+                hand.play(seat, card, Some(signal), self.config.signals, &mut events)?
             }
+        };
+        if let Some(points) = points {
+            self.score_hand(points, &mut events);
         }
         Ok(events)
     }
@@ -772,6 +791,8 @@ impl Game for Tressette {
                         .collect()
                 })
             }),
+            legal_cards: to_act
+                .map_or_default(|(hand, seat)| trick::playable(&hand.cards[seat], &hand.trick)),
             declarable: to_act.map_or_default(|(hand, seat)| {
                 declaration::allowed(&hand.declaration_context(self.config.declarations, seat))
             }),
@@ -809,7 +830,7 @@ pub(crate) mod test_utils {
     };
 
     pub use super::{
-        card::test_utils::{cards_of_size, cards_strategy, tressette_card_strategy},
+        card::test_utils::{cards_of_size_strategy, cards_strategy, tressette_card_strategy},
         table::test_utils::seat_strategy,
         trick::test_utils::trick_strategy,
     };
@@ -828,7 +849,7 @@ pub(crate) mod test_utils {
 
     /// Generates a hand a seat could hold: 1 to [`HAND_SIZE`] distinct cards.
     pub fn hand_strategy() -> impl Strategy<Value = Vec<TressetteCard>> {
-        cards_of_size(1..=HAND_SIZE)
+        cards_of_size_strategy(1..=HAND_SIZE)
     }
 
     /// Generates any deal: any dealer, and the whole deck shuffled into the
@@ -958,7 +979,7 @@ pub(crate) mod test_utils {
                 Status::Chance => {
                     let Some(deck) = decks.next() else { break };
                     let dealer = session.spectate().dealer().map_or(path.dealer, Seat::next);
-                    session.resolve_chance_with(Deal::from_deck(dealer, deck))?
+                    session.apply_chance(Deal::from_deck(dealer, deck))?
                 }
                 Status::ToAct(seats) => {
                     let Some(choice) = choices.next() else { break };
@@ -1084,7 +1105,7 @@ mod tests {
                 .legal_actions()
                 .first()
                 .context("the seat to act has a legal action")?;
-            events.extend(session.act(seat, action)?.public_only().cloned());
+            events.extend(session.act(seat, action)?.events().public_only().cloned());
         }
         Ok(events)
     }
@@ -1291,7 +1312,10 @@ mod tests {
 
         let update = session.resolve_chance(&mut rng)?;
         let second = first.next();
-        ensure!(update.public_only().collect::<Vec<_>>() == [&Event::HandDealt { dealer: second }]);
+        ensure!(
+            update.events().public_only().collect::<Vec<_>>()
+                == [&Event::HandDealt { dealer: second }]
+        );
         ensure!(to_act(&session)? == Some(second.next()));
         Ok(())
     }
@@ -1303,7 +1327,7 @@ mod tests {
         ensure!(to_act(&session)? == Some(Seat::West));
         let update = session.forfeit(Seat::South)?;
         ensure!(
-            update.public_only().collect::<Vec<_>>()
+            update.events().public_only().collect::<Vec<_>>()
                 == [
                     &Event::Forfeited { seat: Seat::South },
                     &Event::GameWon {
@@ -1340,7 +1364,7 @@ mod tests {
             hands: by_suit(),
         };
         let mut session = Session::<Tressette>::new(Config::default());
-        session.resolve_chance_with(deal(Seat::North))?;
+        session.apply_chance(deal(Seat::North))?;
         ensure!(session.observe(Seat::South).hand() == suit(Suit::Swords));
         ensure!(to_act(&session)? == Some(Seat::West));
         play_hand(&mut session)?;
@@ -1348,13 +1372,13 @@ mod tests {
         // The deal passes on from North to West.
         let before = session.clone();
         ensure!(
-            session.resolve_chance_with(deal(Seat::South))
+            session.apply_chance(deal(Seat::South))
                 == Err(ChanceError::Illegal(Error::WrongDealer {
                     expected: Seat::West
                 }))
         );
         ensure!(session == before);
-        session.resolve_chance_with(deal(Seat::West))?;
+        session.apply_chance(deal(Seat::West))?;
         Ok(())
     }
 
@@ -1663,6 +1687,7 @@ mod tests {
         update: &UpdateOf<Tressette>,
     ) -> Result<(), TestCaseError> {
         let cards: Vec<_> = update
+            .events()
             .public_only()
             .filter(|event| matches!(event, Event::CardPlayed { .. } | Event::Signalled { .. }))
             .collect();
@@ -1697,7 +1722,7 @@ mod tests {
             },
         };
         prop_assert_eq!(
-            update.public_only().collect::<Vec<_>>(),
+            update.events().public_only().collect::<Vec<_>>(),
             [&Event::Declared {
                 seat,
                 declaration: seen,
@@ -1824,12 +1849,12 @@ mod tests {
                 }
             }
             for seat in Seat::ALL {
-                for event in update.for_seat(seat) {
+                for event in update.events().for_seat(seat) {
                     self.trackers[seat].apply(Some(seat), event)?;
                 }
                 self.trackers[seat].check_matches(&session.observe(seat))?;
             }
-            for event in update.public_only() {
+            for event in update.events().public_only() {
                 self.spectator.apply(None, event)?;
             }
             self.spectator.check_matches(&session.spectate())?;
@@ -1874,6 +1899,24 @@ mod tests {
             let session = play_out(config, path)?;
             let replay = Session::<Tressette>::replay(config, session.log().to_vec())?;
             prop_assert_eq!(replay, session);
+        }
+
+        /// The cards a view lists as legal are exactly those of its legal
+        /// plays, in hand order.
+        #[test]
+        fn legal_cards_are_the_cards_of_the_legal_plays(session in played_session_strategy()) {
+            for seat in Seat::ALL {
+                let view = session.observe(seat);
+                let plays: Vec<_> = view
+                    .legal_actions()
+                    .into_iter()
+                    .filter_map(|action| match action {
+                        Action::Play(card) => Some(card),
+                        Action::Declare(_) | Action::Lead { .. } => None,
+                    })
+                    .collect();
+                prop_assert_eq!(view.legal_cards(), plays.as_slice());
+            }
         }
     }
 

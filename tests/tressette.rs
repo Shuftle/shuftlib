@@ -20,23 +20,22 @@ fn a_deal_made_with_real_cards_can_be_entered() -> anyhow::Result<()> {
         },
     )?;
     let mut session = Session::<Tressette>::new(Config::default());
-    session.resolve_chance_with(deal)?;
+    session.apply_chance(deal)?;
     ensure!(session.observe(Seat::South).hand() == suit(Suit::Swords));
     ensure!(session.status().to_act() == [Seat::North]);
     ensure!(session.spectate().hand().is_empty());
 
     // A seat that reconnects gets back the deal, and the cards it was dealt.
     let updates = session.updates_for(Viewer::Seat(Seat::West), 0)?;
-    let received: Vec<_> = updates
+    let received = updates
         .first()
         .context("the log replays the deal")?
-        .for_seat(Seat::West)
-        .collect();
+        .events();
     ensure!(
         received
             == [
-                &Event::HandDealt { dealer: Seat::East },
-                &Event::CardsReceived {
+                Event::HandDealt { dealer: Seat::East },
+                Event::CardsReceived {
                     cards: suit(Suit::Clubs)
                 },
             ]
