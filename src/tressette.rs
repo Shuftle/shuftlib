@@ -270,6 +270,65 @@ impl Hand {
         }
     }
 
+    /// Makes `declaration` for `seat` under `rules`, or returns why it can't
+    /// be made, leaving the hand unchanged.
+    fn declare(
+        &mut self,
+        seat: Seat,
+        declaration: Declaration,
+        rules: declaration::Declarations,
+        events: &mut Events<Seat, Event>,
+    ) -> Result<(), Error> {
+        let made = declaration::declare(declaration, &self.declaration_context(rules, seat))?;
+        self.declared[seat].push(made);
+        events.public(Event::Declared {
+            seat,
+            declaration: made.seen(rules.visibility),
+        });
+        Ok(())
+    }
+
+    /// Plays `card` for `seat`, leading with `signal` if it's set, under the
+    /// signal `rules`, or returns why it can't be played, leaving the hand
+    /// unchanged. Once the hand's last card is played, returns what each team
+    /// scores for it.
+    fn play(
+        &mut self,
+        seat: Seat,
+        card: TressetteCard,
+        signal: Option<Signal>,
+        rules: signal::Signals,
+        events: &mut Events<Seat, Event>,
+    ) -> Result<Option<PerTeam<u8>>, Error> {
+        let leading = self.trick.led_suit().is_none();
+        let held = Held::new(card, &self.cards[seat])?;
+        let completed = match signal {
+            Some(signal) => {
+                let context = self.signal_context(rules, seat);
+                self.trick.lead(held, signal, &context)?;
+                None
+            }
+            None => self.trick.follow(held)?,
+        };
+        if leading {
+            self.led[card.suit()] = true;
+        }
+        self.cards[seat].retain(|&held| held != card);
+        events.public(Event::CardPlayed { seat, card });
+        if let Some(signal) = signal {
+            self.signalled[seat][card.suit()] = true;
+            events.public(Event::Signalled { seat, signal });
+        }
+        let Some(trick) = completed else {
+            return Ok(None);
+        };
+        self.taken[trick.taker().team()].extend(trick.cards());
+        self.last_trick = Some(trick);
+        events.public(Event::TrickTaken { trick });
+        let over = Seat::ALL.iter().all(|&seat| self.cards[seat].is_empty());
+        Ok(over.then(|| self.points(trick.taker())))
+    }
+
     /// Returns the 1-based number of the trick being played.
     fn current_trick(&self) -> usize {
         let taken: usize = Team::ALL.iter().map(|&team| self.taken[team].len()).sum();
@@ -631,50 +690,19 @@ impl Game for Tressette {
             return Err(Error::NoHandInProgress);
         };
         let seat = turn.seat();
-        let (card, signal) = match action {
-            Action::Play(card) => (card, None),
+        let mut events = Events::new();
+        let points = match action {
             Action::Declare(declaration) => {
-                let rules = self.config.declarations;
-                let made =
-                    declaration::declare(declaration, &hand.declaration_context(rules, seat))?;
-                hand.declared[seat].push(made);
-                let mut events = Events::new();
-                events.public(Event::Declared {
-                    seat,
-                    declaration: made.seen(rules.visibility),
-                });
-                return Ok(events);
-            }
-            Action::Lead { card, signal } => (card, Some(signal)),
-        };
-        let leading = hand.trick.led_suit().is_none();
-        let held = Held::new(card, &hand.cards[seat])?;
-        let completed = match signal {
-            Some(signal) => {
-                let context = hand.signal_context(self.config.signals, seat);
-                hand.trick.lead(held, signal, &context)?;
+                hand.declare(seat, declaration, self.config.declarations, &mut events)?;
                 None
             }
-            None => hand.trick.follow(held)?,
-        };
-        if leading {
-            hand.led[card.suit()] = true;
-        }
-        hand.cards[seat].retain(|&held| held != card);
-        let mut events = Events::new();
-        events.public(Event::CardPlayed { seat, card });
-        if let Some(signal) = signal {
-            hand.signalled[seat][card.suit()] = true;
-            events.public(Event::Signalled { seat, signal });
-        }
-        if let Some(trick) = completed {
-            hand.taken[trick.taker().team()].extend(trick.cards());
-            hand.last_trick = Some(trick);
-            events.public(Event::TrickTaken { trick });
-            if Seat::ALL.iter().all(|&seat| hand.cards[seat].is_empty()) {
-                let points = hand.points(trick.taker());
-                self.score_hand(points, &mut events);
+            Action::Play(card) => hand.play(seat, card, None, self.config.signals, &mut events)?,
+            Action::Lead { card, signal } => {
+                hand.play(seat, card, Some(signal), self.config.signals, &mut events)?
             }
+        };
+        if let Some(points) = points {
+            self.score_hand(points, &mut events);
         }
         Ok(events)
     }
