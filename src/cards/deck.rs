@@ -212,15 +212,9 @@ impl<T: Card> Deck<T> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn draw_n(&mut self, n: usize) -> Option<impl Iterator<Item = T>> {
-        if self.cards.len() < n {
-            None
-        } else {
-            let mut drawn = Vec::with_capacity(n);
-            for _ in 0..n {
-                drawn.push(self.cards.pop()?);
-            }
-            Some(drawn.into_iter())
-        }
+        let rest = self.cards.len().checked_sub(n)?;
+        // The top of the deck is its last card, so it's drawn first.
+        Some(self.cards.split_off(rest).into_iter().rev())
     }
 
     /// Creates a new empty deck.
@@ -430,6 +424,24 @@ mod tests {
             deck.push(card);
             prop_assert_eq!(deck.draw(), Some(card));
             prop_assert_eq!(deck.len(), below);
+        }
+
+        /// Drawing `n` cards at once gives the same cards, in the same order,
+        /// and leaves the same deck as drawing them one by one.
+        #[test]
+        fn draw_n_draws_like_repeated_draws(
+            mut deck in deck_strategy(0..41),
+            n in any::<prop::sample::Index>(),
+        ) {
+            let n = n.index(deck.len() + 1);
+            let mut one_by_one = deck.clone();
+            let expected: Vec<_> = (0..n).map_while(|_| one_by_one.draw()).collect();
+            let drawn: Vec<_> = deck
+                .draw_n(n)
+                .ok_or_else(|| TestCaseError::fail("the deck holds n cards"))?
+                .collect();
+            prop_assert_eq!(drawn, expected);
+            prop_assert_eq!(deck, one_by_one);
         }
 
         /// The card goes into the deck once, and, for decks of two cards or
