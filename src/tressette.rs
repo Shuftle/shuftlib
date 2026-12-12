@@ -615,7 +615,7 @@ impl Game for Tressette {
     type Outcome = Outcome;
     type Error = Error;
 
-    fn seats(&self) -> &[Seat] {
+    fn seats(_config: &Config) -> &[Seat] {
         &Seat::ALL
     }
 

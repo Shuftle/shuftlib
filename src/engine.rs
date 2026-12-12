@@ -76,9 +76,9 @@ pub trait Game: Sized {
     /// Why an action or a chance outcome breaks the rules.
     type Error: std::error::Error;
 
-    /// Returns every seat at the table, in a fixed order. They stay the same
-    /// for the whole game.
-    fn seats(&self) -> &[Self::Seat];
+    /// Returns every seat at the table for `config`, in a fixed order. They
+    /// stay the same for the whole game.
+    fn seats(config: &Self::Config) -> &[Self::Seat];
 
     /// Creates a game, before any chance outcome or action.
     fn new(config: &Self::Config) -> Self;
@@ -810,7 +810,7 @@ impl<G: Game> Session<G> {
 
     /// Returns every seat of the game, in a fixed order.
     pub fn seats(&self) -> &[G::Seat] {
-        self.game.seats()
+        G::seats(&self.config)
     }
 
     /// Returns the config the game was created with.
@@ -979,7 +979,7 @@ mod tests {
         type Outcome = Seat;
         type Error = Error;
 
-        fn seats(&self) -> &[Seat] {
+        fn seats(_below: &u8) -> &[Seat] {
             &[Seat::First, Seat::Second]
         }
 
@@ -1064,11 +1064,11 @@ mod tests {
         type Outcome = Seat;
         type Error = Error;
 
-        fn seats(&self) -> &[Seat] {
-            if self.0.below == 0 {
+        fn seats(below: &u8) -> &[Seat] {
+            if *below == 0 {
                 return &[];
             }
-            self.0.seats()
+            Guessing::seats(below)
         }
 
         fn new(below: &u8) -> Self {
