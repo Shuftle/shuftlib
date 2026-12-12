@@ -3,7 +3,7 @@
 //! This module provides [`TressetteCard`], a wrapper around [`ItalianCard`](crate::cards::italian::ItalianCard)
 //! that implements Tressette-specific ordering and scoring rules.
 
-use std::{cmp::Ordering, fmt::Display, ops::Deref};
+use std::{cmp::Ordering, fmt::Display};
 
 use crate::cards::italian::{ItalianCard, ItalianRank};
 use crate::cards::{Card, italian::Suit};
@@ -119,7 +119,7 @@ impl From<ItalianCard> for TressetteCard {
     ///
     /// let italian_card = ItalianCard::new(ItalianRank::King, Suit::Clubs);
     /// let tressette_card: TressetteCard = italian_card.into();
-    /// assert_eq!(*tressette_card, italian_card);
+    /// assert_eq!(ItalianCard::from(tressette_card), italian_card);
     /// ```
     fn from(value: ItalianCard) -> Self {
         TressetteCard { card: value }
@@ -140,14 +140,6 @@ impl From<TressetteCard> for ItalianCard {
     /// ```
     fn from(card: TressetteCard) -> Self {
         card.card
-    }
-}
-
-impl Deref for TressetteCard {
-    type Target = ItalianCard;
-
-    fn deref(&self) -> &Self::Target {
-        &self.card
     }
 }
 
@@ -194,12 +186,22 @@ impl TressetteCard {
     /// use shuftlib::{cards::italian::{ItalianCard, ItalianRank, Suit}, tressette::TressetteCard};
     ///
     /// let card = TressetteCard::new(ItalianRank::Ace, Suit::Swords);
-    /// assert_eq!(*card, ItalianCard::new(ItalianRank::Ace, Suit::Swords));
+    /// assert_eq!(ItalianCard::from(card), ItalianCard::new(ItalianRank::Ace, Suit::Swords));
     /// ```
     pub fn new(rank: ItalianRank, suit: Suit) -> Self {
         let card = ItalianCard::new(rank, suit);
 
         TressetteCard { card }
+    }
+
+    /// Returns the rank of the card.
+    pub fn rank(&self) -> ItalianRank {
+        self.card.rank()
+    }
+
+    /// Returns the suit of the card.
+    pub fn suit(&self) -> Suit {
+        self.card.suit()
     }
 }
 
