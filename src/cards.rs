@@ -1,11 +1,13 @@
 //! Cards and decks, for any card game.
 //!
 //! Every deck names its own suits and ranks: [`italian`] for the 40-card
-//! Italian deck, [`french`] for the 52-card French one.
+//! Italian deck, [`french`] for the 52-card French one and [`german`] for
+//! the 32-card northern and 36-card southern German packs.
 
 use std::fmt::{Debug, Display};
 
 pub mod french;
+pub mod german;
 pub mod italian;
 
 /// Generic deck container and operations.

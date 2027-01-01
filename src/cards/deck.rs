@@ -1,14 +1,16 @@
 //! A generic, stack-like collection of cards: `draw` and `push` act on the same end,
 //! plus shuffle and deal operations.
 //!
-//! [`Deck`](crate::cards::deck::Deck) is generic over any [`Card`] implementation; this
-//! module also provides constructors for the standard Italian and French decks.
+//! [`Deck`] is generic over any [`Card`] implementation; this
+//! module also provides constructors for Italian, French and German decks.
 
 use rand::{Rng, RngExt, seq::SliceRandom};
 
 use crate::cards::{
     Card, french,
     french::{FrenchCard, FrenchRank, FrenchWithJoker, Joker},
+    german,
+    german::{NorthernGermanCard, NorthernGermanRank, SouthernGermanCard, SouthernGermanRank},
     italian,
     italian::{ItalianCard, ItalianRank},
 };
@@ -92,6 +94,42 @@ impl Deck<FrenchCard> {
         }
 
         Deck { cards }
+    }
+}
+
+impl Deck<NorthernGermanCard> {
+    /// Creates a 32-card northern German deck.
+    ///
+    /// ```
+    /// use shuftlib::cards::deck::Deck;
+    ///
+    /// assert_eq!(Deck::northern_german().len(), 32);
+    /// ```
+    pub fn northern_german() -> Self {
+        german::Suit::ALL
+            .into_iter()
+            .flat_map(|suit| {
+                NorthernGermanRank::ALL.map(|rank| NorthernGermanCard::new(rank, suit))
+            })
+            .collect()
+    }
+}
+
+impl Deck<SouthernGermanCard> {
+    /// Creates a 36-card southern German deck, including the four sixes.
+    ///
+    /// ```
+    /// use shuftlib::cards::deck::Deck;
+    ///
+    /// assert_eq!(Deck::southern_german().len(), 36);
+    /// ```
+    pub fn southern_german() -> Self {
+        german::Suit::ALL
+            .into_iter()
+            .flat_map(|suit| {
+                SouthernGermanRank::ALL.map(|rank| SouthernGermanCard::new(rank, suit))
+            })
+            .collect()
     }
 }
 
